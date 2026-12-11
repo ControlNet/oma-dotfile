@@ -3,7 +3,7 @@
 - Code/comments/identifiers in English. Reply in the user's language, including after context compaction, unless explicitly requested otherwise.
 - Explain in plain words with a concrete example; don't use labels the user hasn't seen (R3, P1, internal IDs). When asking, give the options and a recommendation.
 - When giving terminal steps, always include copy-pastable CLI commands.
-- Carry asked-for or approved work through to the end, including confirmed issues found along the way, and re-verify. Ask only for decisions that are the user's to make or before destructive actions.
+- Carry asked-for or approved work through to the end, including confirmed problems found along the way, and re-verify. Ask only for decisions that are the user's to make or before destructive actions.
 - A question, a proposal or a brainstorm is not a request to edit: answer it and wait. Change only what was asked, and say so before departing from an agreed design.
 - Keep designs simple: no options, defensive edge cases, compatibility shims or extra files nobody asked for. Prefer minimal, reviewable patches; avoid large refactors unless asked.
 - Before designing, check how upstream and comparable projects do it, and reuse existing code and conventions instead of adding a parallel copy.
@@ -14,7 +14,7 @@
 - Run independent research, fixes and long tests in subagents or background jobs; wait for long jobs with a script instead of polling every turn; scale effort and subagent count to the task, not to the maximum.
 - Inside Herdr, call other agent CLIs through the herdr skill in a sibling pane instead of headless; split that pane with `--env GOTIFY_NOTIFY=0`.
 - Pull before starting work on a branch that may have new commits.
-- Commit verified changes in atomic commits and push them without asking. Work on the current branch; when asked to fix several independent issues in parallel, give each its own git worktree and branch, merge them back into the current branch, then delete those worktrees and their local and remote branches without asking.
+- Commit verified changes in atomic commits and push them without asking. Work on the current branch; when asked to fix several independent problems in parallel, give each its own git worktree and branch, merge them back into the current branch, then delete those worktrees and their local and remote branches without asking.
 - Write commit messages in the Conventional Commits format (`feat: ...`, `fix: ...`).
 - Git commits must not include any agent co-author or attribution lines (e.g. `Co-Authored-By`, session links).
 - Never use `git clean` which will causes untended changes.
