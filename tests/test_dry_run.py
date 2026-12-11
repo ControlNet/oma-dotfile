@@ -37,6 +37,9 @@ with open(os.environ["STUB_LOG"], "a") as log:
     log.write(json.dumps([Path(sys.argv[0]).stem, *args]) + "\\n")
 """
 
+# The stub CLIs run Python, which on Windows (3.10) cannot start without SYSTEMROOT.
+STUB_ENV = {key: os.environ[key] for key in ("SYSTEMROOT",) if key in os.environ}
+
 CODEX_STUB = STUB_PRELUDE + textwrap.dedent("""
     home = Path(os.environ["CODEX_HOME"])
     marker = home / ".stub-wakatime"
@@ -302,7 +305,7 @@ class StepGatingUnitTests(TestCase):
         bin_dir = self.tmp / "bin"
         for tool in ("herdr", "node", "npm"):
             write_cli(bin_dir / tool)
-        ctx = make_context(self.home, dry_run=True, env={"PATH": str(bin_dir)})
+        ctx = make_context(self.home, dry_run=True, env={"PATH": str(bin_dir), **STUB_ENV})
         with guard_installing_commands(), use_console(Recorder()) as printed:
             omo_native.ensure_herdr_dag(ctx, self.home / ".omo" / "agent", ctx.work / "omo-herdr-dag")
         self.assertIn("would run: npm pack", printed.text)
@@ -337,7 +340,7 @@ class StepGatingUnitTests(TestCase):
         ctx = make_context(
             self.home,
             dry_run=True,
-            env={"PATH": str(bin_dir), "XDG_STATE_HOME": str(state_dir)},
+            env={"PATH": str(bin_dir), "XDG_STATE_HOME": str(state_dir), **STUB_ENV},
         )
         with guard_installing_commands(), \
                 patch.object(skills, "ls_remote_commit", lambda c, source: COMMIT), \
@@ -373,7 +376,7 @@ class StepGatingUnitTests(TestCase):
         bin_dir = self.tmp / "bin"
         log = self.tmp / "stub.log"
         _ = write_cli(bin_dir / "codex", CODEX_STUB)
-        env = {"PATH": str(bin_dir), "STUB_LOG": str(log)}
+        env = {"PATH": str(bin_dir), "STUB_LOG": str(log), **STUB_ENV}
         codex_dir = self.home / ".codex"
         ctx = make_context(self.home, dry_run=True, env=env, found=("codex",), dirs={"codex": codex_dir})
         with guard_installing_commands(), use_console(Recorder()) as printed:
