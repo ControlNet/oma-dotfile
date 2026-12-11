@@ -69,7 +69,7 @@ SENSITIVE_FILES = [
 ASSIGNED_VALUE = (
     r"""["']?\s*[=:]\s*"""
     r"""(?:["'](?![$<{%])[^\s"']{8,}["']"""
-    r"""|(?![$<{%])(?=[\w\-./+=]*\d)(?=[\w\-./+=]*[A-Za-z])[\w\-./+=]{16,})"""
+    r"""|(?![$<{%])(?=[\w\-./+]*?\d)(?=[\w\-./+]*?[A-Za-z])(?:[\w\-./+]{16,}={0,2}|[\w\-./+]{15}=|[\w\-./+]{14}==))"""
 )
 # Tuned for high signal: require specific prefixes, formats, or entropy.
 
@@ -115,7 +115,7 @@ CONTENT_PATTERNS = [
     ("PGP Private Key", r"-----BEGIN PGP PRIVATE KEY BLOCK-----"),
     ("Generic Private Key", r"-----BEGIN PRIVATE KEY-----"),
     # JWT
-    ("JWT Token", r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
+    ("JWT Token", r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
     # Database connection strings
     ("Database URL", r"(?:postgres|mysql|mongodb|redis|amqp|mssql)://[^\s'\"]{10,}"),
     # Generic assignments
@@ -139,9 +139,9 @@ CONTENT_PATTERNS = [
     # Discord / Telegram
     (
         "Discord Bot Token",
-        r"[MN][A-Za-z0-9]{23,}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,}",
+        r"(?<![A-Za-z0-9_\-])[MNO][A-Za-z0-9]{23,27}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,}",
     ),
-    ("Telegram Bot Token", r"[0-9]{8,}:AA[A-Za-z0-9_\-]{33}"),
+    ("Telegram Bot Token", r"(?<![0-9])[0-9]{8,}:AA[A-Za-z0-9_\-]{33}"),
     # Azure (require storage context to avoid generic base64 false positives)
     (
         "Azure Storage Key",
@@ -159,6 +159,8 @@ CONTENT_PATTERNS = [
     ("Notion Token", r"\b(?:ntn_[A-Za-z0-9]{40,}|secret_[A-Za-z0-9]{43})\b"),
     ("WakaTime API Key", r"\bwaka_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"),
 ]
+
+ALLOWLIST_MARKER = "pragma: allowlist secret"
 
 # Pre-compile for performance
 _COMPILED_FILE_PATTERNS = [re.compile(p, re.IGNORECASE) for p in SENSITIVE_FILES]
@@ -291,10 +293,15 @@ def scan_content(files: list[str], staged: bool = False) -> int:
         if data is None or b"\x00" in data[:8192]:
             continue
         lines = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace").readlines()
+        scannable = [
+            (lineno, line)
+            for lineno, line in enumerate(lines, 1)
+            if ALLOWLIST_MARKER not in line
+        ]
 
         for label, pat in _COMPILED_CONTENT:
             hits = 0
-            for lineno, line in enumerate(lines, 1):
+            for lineno, line in scannable:
                 for m in pat.finditer(line):
                     if hits >= 5:
                         break

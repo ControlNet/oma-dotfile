@@ -66,6 +66,8 @@ When secrets are found:
 4. **If already committed**: warn the user that the secret is in git history and suggest `git filter-repo` or rotating the credential
 5. Re-scan: `python "<skill-dir>/scripts/scan_secrets.py" staged`
 
+For a reviewed false positive (such as a test fixture), add `pragma: allowlist secret` on that line in a comment so content scans skip it. Use this marker for reviewed false positives only; sensitive file-name checks still apply.
+
 ## What Gets Detected
 
 - **Sensitive files**: .env, *.pem, *.key, *.p12, credentials.json, id_rsa, kubeconfig, etc.
