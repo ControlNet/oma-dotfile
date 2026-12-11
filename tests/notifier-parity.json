@@ -1,0 +1,386 @@
+{
+  "agents": {
+    "codex": {
+      "name": "Codex",
+      "prefix": "✅ ",
+      "env": {
+        "token": "GOTIFY_TOKEN_FOR_CODEX",
+        "complete": "CODEX_NOTIFY_COMPLETE",
+        "title": "CODEX_NOTIFY_TITLE",
+        "head": "CODEX_NOTIFY_HEAD",
+        "tail": "CODEX_NOTIFY_TAIL",
+        "max_chars": "CODEX_NOTIFY_MAX_CHARS"
+      }
+    },
+    "claude": {
+      "name": "Claude Code",
+      "prefix": "Response finished: ",
+      "env": {
+        "token": "GOTIFY_TOKEN_FOR_CLAUDE",
+        "complete": "CLAUDE_NOTIFY_COMPLETE",
+        "title": "CLAUDE_NOTIFY_TITLE",
+        "head": "CLAUDE_NOTIFY_HEAD",
+        "tail": "CLAUDE_NOTIFY_TAIL",
+        "max_chars": "CLAUDE_NOTIFY_MAX_CHARS"
+      }
+    },
+    "agy": {
+      "name": "Antigravity CLI",
+      "prefix": "Response finished: ",
+      "env": {
+        "token": "GOTIFY_TOKEN_FOR_AGY",
+        "complete": "AGY_NOTIFY_COMPLETE",
+        "title": "AGY_NOTIFY_TITLE",
+        "head": "AGY_NOTIFY_HEAD",
+        "tail": "AGY_NOTIFY_TAIL",
+        "max_chars": "AGY_NOTIFY_MAX_CHARS"
+      }
+    },
+    "omp": {
+      "name": "OMP",
+      "prefix": "✅ ",
+      "env": {
+        "token": "GOTIFY_TOKEN_FOR_OMP",
+        "complete": "OMP_NOTIFY_COMPLETE",
+        "title": "OMP_NOTIFY_TITLE",
+        "head": "OMP_NOTIFY_HEAD",
+        "tail": "OMP_NOTIFY_TAIL",
+        "max_chars": "OMP_NOTIFY_MAX_CHARS"
+      }
+    },
+    "opencode": {
+      "name": "OpenCode",
+      "prefix": "✅ ",
+      "env": {
+        "token": "GOTIFY_TOKEN_FOR_OPENCODE",
+        "complete": "OPENCODE_NOTIFY_COMPLETE",
+        "title": "OPENCODE_NOTIFY_TITLE",
+        "head": "OPENCODE_NOTIFY_HEAD",
+        "tail": "OPENCODE_NOTIFY_TAIL",
+        "max_chars": "OPENCODE_NOTIFY_MAX_CHARS"
+      }
+    }
+  },
+  "defaults": {
+    "event": {
+      "cwd": "/work/demo-project",
+      "reply": "Implemented the parser fix."
+    },
+    "env": {
+      "token": "synthetic-agent-token",
+      "head": "50",
+      "tail": "50",
+      "max_chars": "280"
+    },
+    "server": "ok",
+    "expect": {
+      "sent": true,
+      "title": "{agent} :: demo-project@{hostname}",
+      "message": "{prefix}Implemented the parser fix.",
+      "token": "synthetic-agent-token"
+    }
+  },
+  "cases": [
+    {
+      "name": "default-title-and-body"
+    },
+    {
+      "name": "title-override",
+      "env": {
+        "title": "Custom Alert Title"
+      },
+      "expect": {
+        "title": "Custom Alert Title"
+      }
+    },
+    {
+      "name": "title-override-empty",
+      "env": {
+        "title": ""
+      }
+    },
+    {
+      "name": "gotify-notify-0",
+      "env": {
+        "GOTIFY_NOTIFY": "0"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "gotify-notify-1",
+      "env": {
+        "GOTIFY_NOTIFY": "1"
+      }
+    },
+    {
+      "name": "gotify-notify-true",
+      "env": {
+        "GOTIFY_NOTIFY": "true"
+      }
+    },
+    {
+      "name": "gotify-notify-false",
+      "env": {
+        "GOTIFY_NOTIFY": "false"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "gotify-notify-yes",
+      "env": {
+        "GOTIFY_NOTIFY": "yes"
+      }
+    },
+    {
+      "name": "gotify-notify-no",
+      "env": {
+        "GOTIFY_NOTIFY": "no"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "gotify-notify-on",
+      "env": {
+        "GOTIFY_NOTIFY": "on"
+      }
+    },
+    {
+      "name": "gotify-notify-off",
+      "env": {
+        "GOTIFY_NOTIFY": "off"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "gotify-notify-empty",
+      "env": {
+        "GOTIFY_NOTIFY": ""
+      }
+    },
+    {
+      "name": "gotify-notify-overrides-complete",
+      "env": {
+        "GOTIFY_NOTIFY": "0",
+        "complete": "1"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "complete-0",
+      "env": {
+        "complete": "0"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "complete-1",
+      "env": {
+        "complete": "1"
+      }
+    },
+    {
+      "name": "complete-true",
+      "env": {
+        "complete": "true"
+      }
+    },
+    {
+      "name": "complete-false",
+      "env": {
+        "complete": "false"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "complete-yes",
+      "env": {
+        "complete": "yes"
+      }
+    },
+    {
+      "name": "complete-no",
+      "env": {
+        "complete": "no"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "complete-on",
+      "env": {
+        "complete": "on"
+      }
+    },
+    {
+      "name": "complete-off",
+      "env": {
+        "complete": "off"
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "complete-empty",
+      "env": {
+        "complete": ""
+      }
+    },
+    {
+      "name": "truncate-preview",
+      "env": {
+        "head": "10",
+        "tail": "10",
+        "max_chars": "280"
+      },
+      "event": {
+        "reply": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
+      },
+      "expect": {
+        "message": "{prefix}0123456789...ABCDEFGHIJ"
+      },
+      "known_differences": {
+        "opencode": "OpenCode V1 preview() joins head and tail with Unicode ellipsis (U+2026) instead of ASCII '...'"
+      }
+    },
+    {
+      "name": "truncate-preview-boundary",
+      "env": {
+        "head": "10",
+        "tail": "10",
+        "max_chars": "280"
+      },
+      "event": {
+        "reply": "0123456789abcABCDEFGHIJ"
+      },
+      "expect": {
+        "message": "{prefix}0123456789abcABCDEFGHIJ"
+      }
+    },
+    {
+      "name": "truncate-preview-head-only",
+      "env": {
+        "head": "10",
+        "tail": "0",
+        "max_chars": "280"
+      },
+      "event": {
+        "reply": "0123456789abcdefghijklmnopqrstuvwxyz"
+      },
+      "expect": {
+        "message": "{prefix}0123456789"
+      },
+      "known_differences": {
+        "opencode": "OpenCode V1 preview() does not special-case tail=0 and slices from -0"
+      }
+    },
+    {
+      "name": "truncate-preview-tail-only",
+      "env": {
+        "head": "0",
+        "tail": "10",
+        "max_chars": "280"
+      },
+      "event": {
+        "reply": "0123456789abcdefghijklmnopqrstuvwxyz"
+      },
+      "expect": {
+        "message": "{prefix}qrstuvwxyz"
+      },
+      "known_differences": {
+        "opencode": "OpenCode V1 preview() does not special-case head=0 and prepends Unicode ellipsis"
+      }
+    },
+    {
+      "name": "truncate-max-chars",
+      "env": {
+        "head": "50",
+        "tail": "50",
+        "max_chars": "30"
+      },
+      "event": {
+        "reply": "0123456789abcdefghijklmnopqrstuvwxyz0123456789"
+      },
+      "expect": {
+        "message_by_prefix": {
+          "✅ ": "✅ 0123456789abcdefghijklmno...",
+          "Response finished: ": "Response finished: 01234567..."
+        }
+      }
+    },
+    {
+      "name": "whitespace-normalized",
+      "event": {
+        "reply": "  First line.\n\nSecond\tline.  "
+      },
+      "expect": {
+        "message": "{prefix}First line. Second line."
+      }
+    },
+    {
+      "name": "token-fallback-unset",
+      "env": {
+        "token": null,
+        "GOTIFY_TOKEN_FOR_OPENCODE": "synthetic-fallback-token"
+      },
+      "expect": {
+        "token": "synthetic-fallback-token"
+      }
+    },
+    {
+      "name": "token-fallback-empty",
+      "env": {
+        "token": "",
+        "GOTIFY_TOKEN_FOR_OPENCODE": "synthetic-fallback-token"
+      },
+      "expect": {
+        "token": "synthetic-fallback-token"
+      }
+    },
+    {
+      "name": "token-precedence",
+      "env": {
+        "GOTIFY_TOKEN_FOR_OPENCODE": "synthetic-fallback-token",
+        "token": "synthetic-agent-token"
+      },
+      "expect": {
+        "token": "synthetic-agent-token"
+      }
+    },
+    {
+      "name": "token-missing",
+      "env": {
+        "token": null
+      },
+      "expect": {
+        "sent": false
+      }
+    },
+    {
+      "name": "redirect-302",
+      "server": "redirect",
+      "expect": {
+        "sent": false,
+        "redirect_refused": true
+      },
+      "known_differences": {
+        "opencode": "OpenCode V1 fetch() omits redirect: 'manual' and follows HTTP 302 redirects"
+      }
+    }
+  ]
+}
