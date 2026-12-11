@@ -105,6 +105,46 @@ class NotificationTests(TestCase):
             self.assertEqual(self.post.call_count, 2)
             self.assertEqual(summary.call_count, 2)
 
+    def test_separate_permission_prompts_notify_while_duplicate_delivery_is_deduplicated(self):
+        now = [1000.0]
+        prompt = {
+            "hook_event_name": "Notification",
+            "session_id": "synthetic-session",
+            "cwd": "/work/project",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission to use Bash",
+        }
+        with patch.object(notify.time, "time", side_effect=lambda: now[0]):
+            self.run_event(prompt)
+            now[0] = 1000.3
+            self.run_event(prompt)
+            now[0] = 1003.0
+            self.run_event(prompt)
+        self.assertEqual(self.post.call_count, 2)
+        log = (Path(self.tmp) / "logs" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("skip deduplicated", log)
+
+    def test_notification_dedup_does_not_shorten_stop_dedup_window(self):
+        now = [1000.0]
+        stop = self.event()
+        prompt = {
+            "hook_event_name": "Notification",
+            "session_id": "synthetic-session",
+            "cwd": "/work/project",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission to use Bash",
+        }
+        with patch.object(notify.time, "time", side_effect=lambda: now[0]):
+            self.run_event(stop)
+            now[0] = 1003.0
+            self.run_event(prompt)
+            now[0] = 1005.0
+            self.run_event(stop)
+            self.assertEqual(self.post.call_count, 2)
+            now[0] = 1016.0
+            self.run_event(stop)
+            self.assertEqual(self.post.call_count, 3)
+
     def test_failed_delivery_can_retry(self):
         self.post.side_effect = [None, {}]
         self.run_event(self.event())
