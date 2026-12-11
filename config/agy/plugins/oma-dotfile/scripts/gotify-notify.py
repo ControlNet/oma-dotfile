@@ -287,6 +287,9 @@ def summarize(text: str) -> str:
 
 
 def deliver(payload: dict[str, object]) -> None:
+    if not env_bool("GOTIFY_NOTIFY", True):
+        log("skip", "gotify_notify_off")
+        return
     result = event_message(payload)
     config = gotify_config()
     if result is None or config is None:

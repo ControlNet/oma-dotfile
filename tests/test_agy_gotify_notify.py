@@ -187,6 +187,15 @@ class HookTests(NotifierTestCase):
             self.run_hook(json.dumps(self.stop()).encode(), "--worker")
         self.assertEqual(post.call_args.args[2]["X-Gotify-Key"], "fallback")
 
+    def test_deliver_skips_when_gotify_notify_is_off(self):
+        for off_value in ("0", "false", "no", "off", " FALSE "):
+            with self.subTest(off_value=off_value), patch.dict(os.environ, {"GOTIFY_NOTIFY": off_value}), \
+                 patch.object(notify, "post_json", return_value={}) as post:
+                notify.deliver(self.stop())
+                post.assert_not_called()
+        log = (self.tmp / "data" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("skip gotify_notify_off", log)
+
 
 class GotifyStandIn(http.server.ThreadingHTTPServer):
     def __init__(self):
