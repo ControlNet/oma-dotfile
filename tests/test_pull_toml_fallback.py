@@ -36,22 +36,6 @@ class TomlFallbackTests(TestCase):
         self.assertTrue(result[1].startswith("notify = ["))
         self.assertEqual(result[2:], ["[profiles.work]", 'model = "gpt"'])
 
-    def test_multiline_string_in_array_is_not_split(self) -> None:
-        # Given a multiline literal string with a closing bracket on its own line.
-        lines = ["notify = ['''", "]", "''']", "[tui]"]
-        # When the end of the assignment is located.
-        end = toml_edit.find_toml_key_assignment_end_idx(lines, 0, "notify")
-        # Then the range covers the whole value.
-        self.assertEqual(end, 3)
-
-    def test_single_line_notify_ends_on_same_line(self) -> None:
-        # Given a single-line notify assignment.
-        lines = ['notify = ["a", "b"] # done', 'model = "gpt"']
-        # When the end of the assignment is located.
-        end = toml_edit.find_toml_key_assignment_end_idx(lines, 0, "notify")
-        # Then only that line belongs to it.
-        self.assertEqual(end, 1)
-
     def test_structure_scan_skips_multiline_strings_and_reads_commented_headers(self) -> None:
         # Given a multiline string holding a header-like line, then a commented header.
         lines = ['x = """', "[fake]", '"""', "[real] # note", "y = 1"]

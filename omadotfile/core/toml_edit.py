@@ -190,13 +190,6 @@ def toml_value_end_idx(lines: list[str], start_idx: int, key: str, first_value: 
     return len(lines)
 
 
-def find_toml_key_assignment_end_idx(lines: list[str], start_idx: int, key: str) -> int:
-    match = TOML_ASSIGNMENT_START.match(lines[start_idx])
-    if match is None or toml_key_name(match.group(1)) != key:
-        return start_idx + 1
-    return toml_value_end_idx(lines, start_idx, match.group(1), match.group(2))
-
-
 def find_toml_key_assignment_ranges(lines: list[str], key: str) -> list[tuple[int, int]]:
     starts = toml_statement_starts(lines)
     ranges: list[tuple[int, int]] = []

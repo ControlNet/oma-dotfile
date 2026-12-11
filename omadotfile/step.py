@@ -2,7 +2,7 @@
 
 `Step` is a Protocol: an agent class (agents.base.Component) and a decorated function
 (FunctionStep) are both steps without sharing a base class. cli.STEPS lists them in order.
-`found_any`, `found_executable` and `either` are a step's preconditions (which agents or
+`found_any` and `found_executable` are a step's preconditions (which agents or
 CLIs it is for); `requires` gates an action inside a step on the CLIs it needs.
 """
 
@@ -83,15 +83,6 @@ def found_executable(*names: str) -> Predicate:
         return all(ctx.runner.which(name) is not None for name in names)
 
     return found
-
-
-def either(*predicates: Predicate) -> Predicate:
-    """A predicate that holds when any of these does, tried in order."""
-
-    def holds(ctx: Context) -> bool:
-        return any(predicate(ctx) for predicate in predicates)
-
-    return holds
 
 
 def requires(*executables: str, skip: str | None) -> Callable[[Callable[Concatenate[Context, P], R]],
