@@ -1,6 +1,7 @@
 # oma-dotfile
 
-My agent configs for OpenCode/OMO, OMO Native, oh-my-pi (OMP), Codex and Claude Code.
+My agent configs for OpenCode/OMO, OMO Native, oh-my-pi (OMP), Codex, Claude Code, the
+Antigravity CLI and Tokscale.
 
 ## Install
 
@@ -17,7 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/ControlNet/oma-dotfile/master/pull.
 - Only detected agents are configured; `--all` or `INSTALL_ALL=1` installs all of them.
 - `pull.py` clones this repo and runs the `omadotfile` package from it. To install from a local
   checkout instead: `python3 pull.py --repo .` or `python3 -m omadotfile` (from the repo root).
-- Changed config files are backed up as `*.bak-<timestamp>`; `NO_BACKUP=1` skips this.
+- Changed config files are backed up as `*.bak-<timestamp>`, one backup per file
+  (`MAX_BACKUPS=<n>` keeps more); `NO_BACKUP=1` skips this.
 
 ## OpenAI OAuth
 

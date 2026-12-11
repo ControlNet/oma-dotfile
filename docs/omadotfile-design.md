@@ -21,7 +21,7 @@ These hold after every commit on `master`, since every machine installs from raw
 ## Layout
 
 ```
-pull.py                    bootstrap only (~60 lines), see below
+pull.py                    bootstrap only (~110 lines), see below
 config/                    what gets installed, one dir per agent laid out like its config dir
   _AGENTS.md               shared rules, installed as each agent's AGENTS.md
   opencode/                opencode.jsonc, tui.json, plugins/
@@ -29,6 +29,7 @@ config/                    what gets installed, one dir per agent laid out like 
   omp/                     config.yml, models.yml, models.oauth.yml, extensions/
   codex/                   codex-gotify-notify.py
   claude/                  plugins/ (each one installed as a skill dir)
+  agy/                     plugins/oma-dotfile/ (plugin.json, hooks.json, scripts/)
   tokscale/                model-aliases.json
   git-hooks/               commit-msg.py
 skills/                    this repo's own skills, installed with the skills CLI
@@ -36,15 +37,20 @@ omadotfile/
   __init__.py
   __main__.py              `python3 -m omadotfile` from a checkout's root
   cli.py                   parse_args, main(argv, repo, env, home): banner, detection, steps, summary
-  constants.py             what gets installed: agents, file lists, skills, pins, plugin ids
+  constants.py             what gets installed: agents, file lists (FileSpec), skills, pins, plugin ids
   context.py               Options, RepoRef, Context
   console.py               info / success / warn / error, banner, step header
   migration.py             @migration decorator and its registry (metadata only)
+  step.py                  Step protocol, @step, preconditions (found_any, found_executable, requires)
+  inject.py                @inject / @uses: fill a function's services from the Context
   core/                    knows nothing about any agent
-    files.py               Files: write_text / copy / replace_tree / copy_items / retire, backups
+    files.py               Files: write_text / copy / replace_tree / copy_items / retire / update, backups
+    codec.py               Codec protocol and its instances: JSON, JSONC, LINES, TEXT
+    errors.py              warns_on, Skip / skips: expected errors become a [WARN] line
     jsonc.py               read_jsonc_object, top-level object spans, model prefix rewrite
     toml_edit.py           facade over the line-based TOML editing helpers
     ini.py                 set keys in an INI section (WakaTime cfg)
+    yaml_merge.py          merge a managed YAML file into the one on disk (OMP config.yml)
     proc.py                find_executable, Runner (run a command, read its JSON; CommandFailed)
   agents/
     base.py                Component, Agent (FileSpec is in constants.py)
@@ -54,6 +60,7 @@ omadotfile/
     omp.py                 config, AGENTS.md, extensions, models.yml
     codex.py               AGENTS.md, notifier, config.toml
     claude.py              rules, plugins, attribution setting, commit-msg hook
+    agy.py                 plugins/oma-dotfile (rules, Gotify Stop hook), skills.json entry
     tokscale.py            model aliases
   features/                steps that span several agents
     wakatime.py            cfg + plugin installs through two CLI adapters
@@ -111,13 +118,13 @@ class Files:
     def replace_tree(self, src: Path, dst: Path) -> None
     def copy_items(self, src: Path, dst: Path) -> None
     def retire(self, path: Path) -> None       # today's rename_path_if_exists
-    def update(self, dst: Path, codec: Codec[T], transform: Callable[[T], T], *, default: T,
+    def update(self, dst: Path, codec: Codec[T], transform: Callable[[T], T], *,
                backup: bool = True, mode: int | None = None) -> bool
 ```
 
 `update` is the read-modify-write every merged config goes through: it loads dst with a
 `Codec` (`core/codec.py`: `JSON`, `JSONC`, `LINES`, `TEXT`; `Codec[T]` is a Protocol with
-`load` and `dump`), applies a pure `transform`, and writes only when the value changed. A
+`load`, `dump` and `empty`, the value of a missing file), applies a pure `transform`, and writes only when the value changed. A
 transform is usually a module-level function with its fixed arguments bound by
 `functools.partial`, e.g. `partial(with_extension_disabled, "rules")`, or a closure built by a
 function such as `codex.config_transform(ctx, codex_dir)`.
@@ -180,7 +187,7 @@ code.
 inherit them from `Component` (inheritance only for the shared template method), and the two
 steps that install no files, WakaTime and shared skills, are functions made into steps by
 `@step`. `found_any(*keys)` returns the predicate closure they run under; `found_executable`
-and `either` (`step.py`) make and combine others. A method that does
+(`step.py`) makes another. A method that does
 not use `self` is a `@staticmethod` (`config_dir`, `configure`, `install_oauth_file`,
 `install_merged_file`, the codecs' `load`/`dump`), declared static in the base class too so
 overrides type-check; `title`, `enabled`, `skip_reason` and `target_dir` stay instance methods
@@ -275,8 +282,8 @@ An external data file was ruled out: reading TOML needs `tomllib` (Python 3.11, 
 
 Everything else must be identical:
 
-1. Step numbering: 12 steps become 9 (merged OpenCode and Codex steps), numbered from the step
-   list. The clone message from the bootstrap and `Using repository: …` have no number.
+1. Step numbering: 12 steps become 9 (merged OpenCode and Codex steps; 10 since the
+   Antigravity CLI step was added), numbered from the step list. The clone message from the bootstrap and `Using repository: …` have no number.
 2. Message text stays the same except where a merged step needs one heading, and file lines,
    which now print `src -> dst` whenever the names differ (`_AGENTS.md -> AGENTS.md`).
 3. An unchanged file is no longer rewritten or backed up; only files whose content changes get a
