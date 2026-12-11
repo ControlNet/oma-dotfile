@@ -641,3 +641,30 @@ skills source to such a plugin id; after a run that linked that source into Clau
 settings.json does not already turn it off. A generic rule (disable any synced plugin whose
 skill names are linked) was rejected: an upload can be a newer or edited version. A source that
 was not linked keeps its plugin, so Claude Code is never left without the skills.
+
+### Dry run and drift check (2026-12-11)
+
+`--dry-run` and `--check` are mutually exclusive modes on `Options` (`read_only = dry_run or check`),
+reusing the same steps rather than keeping a parallel preview path per step:
+
+- `Files` gets `dry_run` and `show_diffs`. Every write path (`write_text`, `update`, `copy`,
+  `replace_tree`, `copy_items`, `retire`) plus `mkdir`, `remove`, `chmod` and `make_executable`
+  gates its side effect on `dry_run` and records a `Change(action, path, diff)` instead. Backups
+  are neither taken nor pruned. `replace_tree` compares the staged and installed trees file by
+  file so a single edited file (such as the agy plugin's `rules/AGENTS.md`) is named directly.
+  Files written with an explicit `mode` (such as `~/.wakatime.cfg`) never emit content or diffs.
+- `Runner` gets `dry_run` and `announce`, with `mutate` and `mutate_json` gating commands that
+  change state (`git config --global core.hooksPath`, `npx skills add/remove`, `claude plugin
+  install/disable`, marketplace adds, `codex plugin add`, `npm pack`, `node ... omo-herdr-dag
+  install`) while delegating to `run` and `json` in real runs. Read-only commands (`git config
+  --get`, `which`, `plugin list`, `git ls-remote`) still run (skipping `plugin list` in dry-run
+  when the agent's config dir does not exist yet so the CLI cannot create it). A gated installing
+  command returns `SKIPPED`, prints `would run: <command>` under `--dry-run`, and records the
+  dependent step (`WakaTime plugins`, `shared skills`, `omo-herdr-dag`) in `Runner.unchecked`.
+- Under `--check`, step progress goes through `WarningsOnly`, only differing paths (plus an
+  unset global `core.hooksPath`) and unchecked steps are printed, and `cli.install` exits 1 when
+  anything differs. `SystemExit(1)` propagates through `omadotfile/__main__.py` and `pull.py`
+  without changing `pull.py`. When unchecked steps remain and no file differs, the summary says
+  which steps were skipped instead of claiming everything is in sync.
+- No virtual file system is kept between steps, so a later step reads the pre-existing files on
+  disk (documented in `README.md`).
