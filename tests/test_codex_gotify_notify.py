@@ -466,6 +466,8 @@ class RedirectTests(TestCase):
             "input-messages": ["Fix the parser."],
             "last-assistant-message": "Fixed the parser.",
         }
+        # urllib builds an HTTPS handler for every opener, and on Windows its SSL context needs SYSTEMROOT.
+        env = {**env, "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows")}
         with patch.dict(os.environ, {"CODEX_HOME": str(self.home), **env}, clear=True), \
                 patch.object(sys, "argv", [str(SCRIPT), json.dumps(payload)]):
             self.assertEqual(notify.main(), 0)

@@ -264,6 +264,8 @@ class RedirectStandIn(http.server.ThreadingHTTPServer):
 class RedirectTests(NotifierTestCase):
     def setUp(self):
         super().setUp()
+        # urllib builds an HTTPS handler for every opener, and on Windows its SSL context needs SYSTEMROOT.
+        self.enterContext(patch.dict(os.environ, {"SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows")}))
         self.server = RedirectStandIn()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)

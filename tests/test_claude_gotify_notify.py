@@ -315,6 +315,8 @@ class RedirectTests(TestCase):
             "cwd": "/work/project",
             "last_assistant_message": "Implemented the requested change.",
         }).encode("utf-8")
+        # urllib builds an HTTPS handler for every opener, and on Windows its SSL context needs SYSTEMROOT.
+        env = {**env, "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows")}
         with patch.dict(os.environ, env, clear=True), \
                 patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")):
             self.assertEqual(notify.main([]), 0)
