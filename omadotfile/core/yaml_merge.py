@@ -5,8 +5,9 @@ each either a one-line scalar or an indented block. A block that is a flat `key:
 mapping in both files (comments and blank lines allowed) is merged key by key, in place; any
 other block (lists, nested mappings) is taken whole from the managed file. Keys only the file
 on disk has are kept, in their place; new managed keys go last. Comments before the first key
-are kept. Anything outside this shape (flow style, block scalars, anchors, document markers,
-tabs) raises ValueError naming what was not understood.
+are kept. Anything outside this shape (a whole document in flow style, block scalars, anchors,
+tags, document markers, tabs) raises ValueError naming what was not understood. A flow-style
+value (`key: [a, b]`) is not parsed: it is kept or replaced as written, like any other value.
 """
 
 from dataclasses import dataclass
