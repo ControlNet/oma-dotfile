@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,7 +42,8 @@ class NotificationTests(TestCase):
         }
 
     def run_event(self, payload, args=None):
-        with patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")):
             return notify.main(args or [])
 
     def test_stop_sends_final_reply_with_project_title(self):
@@ -122,18 +124,45 @@ class NotificationTests(TestCase):
         self.assertFalse((Path(self.tmp) / "gotify-notify" / "state.sqlite3").exists())
 
     def test_dry_run_never_uses_network_or_state(self):
-        with patch.object(sys, "stdout", io.StringIO()) as out:
+        out = io.BytesIO()
+        with patch.object(sys, "stdout", io.TextIOWrapper(out, encoding="utf-8")):
             self.run_event(self.event(), ["--dry-run"])
-            self.assertIn("Response finished", json.loads(out.getvalue())["message"])
+            self.assertIn("Response finished", json.loads(out.getvalue().decode("utf-8"))["message"])
         self.post.assert_not_called()
         self.assertEqual(list(Path(self.tmp).iterdir()), [])
 
     def test_invalid_input_exits_without_control_output(self):
-        for raw in ["not json", "[]", "null", '{"hook_event_name": []}']:
-            with patch.object(sys, "stdin", io.StringIO(raw)), patch.object(sys, "stdout", io.StringIO()) as out:
+        for raw in [b"not json", b"[]", b"null", b'{"hook_event_name": []}', b"\xff\xfe"]:
+            out = io.BytesIO()
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")), \
+                    patch.object(sys, "stdout", io.TextIOWrapper(out, encoding="utf-8")):
                 self.assertEqual(notify.main([]), 0)
-                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(out.getvalue(), b"")
         self.post.assert_not_called()
+
+    def test_utf8_stdin_and_dry_run_work_under_non_utf8_locale(self):
+        payload = json.dumps(
+            {"hook_event_name": "Stop", "cwd": "/x/p", "last_assistant_message": "已修复 ✅"},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        env = {"CLAUDE_CONFIG_DIR": self.tmp, "PYTHONIOENCODING": "gbk",
+               "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows")}
+        result = subprocess.run(
+            [sys.executable, str(PLUGIN / "scripts" / "notify.py"), "--dry-run"],
+            input=payload, capture_output=True, env=env, timeout=15, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+        self.assertEqual(json.loads(result.stdout.decode("utf-8"))["message"], "Response finished: 已修复 ✅")
+
+    def test_undecodable_stdin_exits_quietly(self):
+        env = {"CLAUDE_CONFIG_DIR": self.tmp, "PYTHONIOENCODING": "gbk",
+               "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows")}
+        result = subprocess.run(
+            [sys.executable, str(PLUGIN / "scripts" / "notify.py")],
+            input=b'{"hook_event_name":"Stop","last_assistant_message":"\xff\xfe"}',
+            capture_output=True, env=env, timeout=15, check=False,
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_summary_fallback_and_unicode_limit(self):
         with patch.dict(os.environ, {"CLAUDE_NOTIFY_MAX_CHARS": "40"}), patch.object(notify, "summarize", return_value=""):

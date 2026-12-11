@@ -389,8 +389,8 @@ def main(arguments: list[str] | None = None) -> int:
     if not env_bool("GOTIFY_NOTIFY", True):
         return 0
     try:
-        payload = json.load(sys.stdin)
-    except (OSError, json.JSONDecodeError):
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return 0
     if not isinstance(payload, dict):
         return 0
@@ -400,7 +400,9 @@ def main(arguments: list[str] | None = None) -> int:
     message, summary_source = result
     message = truncate(message, env_int("CLAUDE_NOTIFY_MAX_CHARS", DEFAULT_MAX_CHARS, minimum=1))
     if options.dry_run:
-        print(json.dumps({"title": title(payload), "message": message}, ensure_ascii=False))
+        output = json.dumps({"title": title(payload), "message": message}, ensure_ascii=False) + "\n"
+        sys.stdout.buffer.write(output.encode("utf-8"))
+        sys.stdout.buffer.flush()
         return 0
     if gotify_config() is None:
         log("skip", "missing_gotify_config")
