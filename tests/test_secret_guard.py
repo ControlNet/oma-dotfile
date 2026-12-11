@@ -78,6 +78,19 @@ class StagedScanTests(TestCase):
         result = self.scan_staged()
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_staged_allowlist_pragma_skips_content_but_not_filename(self) -> None:
+        allowlisted = FAKE_SECRET_LINE.rstrip("\n") + "  # pragma: allowlist secret\n"
+        self.stage("config.txt", allowlisted)
+        result = self.scan_staged()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+        self.stage(".env", allowlisted)
+        result = self.scan_staged()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Sensitive files detected", result.stdout)
+        self.assertIn(".env", result.stdout)
+        self.assertNotIn("Password Assignment", result.stdout)
+
 
 def fake(prefix: str, body: str, repeat: int) -> str:
     """A test-only, non-functional token of a provider's shape, assembled at run time so no
@@ -171,6 +184,31 @@ class ContentPatternTests(TestCase):
                      "uuid " + fake("ASK", "0a1b2c3d", 4)):
             with self.subTest(line=line):
                 self.assertIn("No secrets detected", self.labels(line + "\n"))
+
+    def test_allowlist_pragma_skips_marked_content_lines_only(self) -> None:
+        marked_py = FAKE_SECRET_LINE.rstrip("\n") + "  # pragma: allowlist secret\n"
+        marked_js = f"const t = '{fake('ghp' + '_', 'Ab3d', 9)}'; // pragma: allowlist secret: test fixture\n"
+        self.assertIn("No secrets detected", self.labels(marked_py + marked_js))
+
+        mixed = marked_py + FAKE_SECRET_LINE + marked_js
+        out = self.labels(mixed)
+        self.assertIn("L2: [Password Assignment]", out)
+        self.assertNotIn("L1:", out)
+        self.assertNotIn("L3:", out)
+
+        # Allowlisted lines do not count toward the per-pattern hit cap.
+        out = self.labels(marked_py * 5 + FAKE_SECRET_LINE)
+        self.assertIn("L6: [Password Assignment]", out)
+
+    def test_allowlist_pragma_does_not_skip_sensitive_filenames(self) -> None:
+        marked = FAKE_SECRET_LINE.rstrip("\n") + "  # pragma: allowlist secret\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".env").write_text(marked, encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCANNER), "path", tmp], capture_output=True,
+                                    text=True, timeout=60, env={**os.environ, "TERM": "dumb"})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Sensitive files detected", result.stdout)
+        self.assertNotIn("Password Assignment", result.stdout)
 
 
 if __name__ == "__main__":

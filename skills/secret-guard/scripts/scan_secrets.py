@@ -160,6 +160,8 @@ CONTENT_PATTERNS = [
     ("WakaTime API Key", r"\bwaka_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"),
 ]
 
+ALLOWLIST_MARKER = "pragma: allowlist secret"
+
 # Pre-compile for performance
 _COMPILED_FILE_PATTERNS = [re.compile(p, re.IGNORECASE) for p in SENSITIVE_FILES]
 _COMPILED_CONTENT = [(label, re.compile(pat)) for label, pat in CONTENT_PATTERNS]
@@ -291,10 +293,15 @@ def scan_content(files: list[str], staged: bool = False) -> int:
         if data is None or b"\x00" in data[:8192]:
             continue
         lines = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace").readlines()
+        scannable = [
+            (lineno, line)
+            for lineno, line in enumerate(lines, 1)
+            if ALLOWLIST_MARKER not in line
+        ]
 
         for label, pat in _COMPILED_CONTENT:
             hits = 0
-            for lineno, line in enumerate(lines, 1):
+            for lineno, line in scannable:
                 for m in pat.finditer(line):
                     if hits >= 5:
                         break
