@@ -107,9 +107,20 @@ class EventTests(NotifierTestCase):
                 self.assertIsNone(notify.event_message(payload))
 
     def test_toggles(self):
-        with patch.dict(os.environ, {"AGY_NOTIFY_COMPLETE": "0", "AGY_NOTIFY_ERROR": "false"}):
-            self.assertIsNone(notify.event_message(self.stop()))
-            self.assertIsNone(notify.event_message(self.stop(terminationReason="ERROR")))
+        for off_value in ("0", "false", "no", "off", " FALSE "):
+            with self.subTest(off_value=off_value), patch.dict(os.environ, {
+                "AGY_NOTIFY_COMPLETE": off_value,
+                "AGY_NOTIFY_ERROR": off_value,
+            }):
+                self.assertIsNone(notify.event_message(self.stop()))
+                self.assertIsNone(notify.event_message(self.stop(terminationReason="ERROR")))
+        for on_value in ("", "   ", "1", "true", "yes", "on", " YES "):
+            with self.subTest(on_value=on_value), patch.dict(os.environ, {
+                "GOTIFY_NOTIFY": on_value,
+                "AGY_NOTIFY_COMPLETE": on_value,
+            }):
+                self.assertTrue(notify.env_bool("GOTIFY_NOTIFY", True))
+                self.assertIsNotNone(notify.event_message(self.stop()))
 
     def test_the_title_names_the_workspace_not_the_hook_dir(self):
         # agy runs hooks in the plugin dir; the payload names where the agent works.
@@ -211,3 +222,78 @@ class DetachedDeliveryTests(NotifierTestCase):
         while not gotify.bodies and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertEqual([body["message"] for body in gotify.bodies], ["Response finished: Fixed the failing test."])
+
+
+class RedirectStandIn(http.server.ThreadingHTTPServer):
+    def __init__(self):
+        self.leaks: list[tuple[str, str, dict[str, str]]] = []
+        self.messages: list[dict[str, object]] = []
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _handle(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b""
+                if self.path.startswith("/leak-target"):
+                    server.leaks.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                if self.path == "/ok/message":
+                    server.messages.append(json.loads(raw))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_address[1]}/leak-target?secret=loc")
+                self.end_headers()
+                self.wfile.write(b"secret-redirect-body")
+
+            do_GET = _handle
+            do_POST = _handle
+
+            def log_message(self, format, *args):
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class RedirectTests(NotifierTestCase):
+    def setUp(self):
+        super().setUp()
+        self.server = RedirectStandIn()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def test_gotify_redirect_is_not_followed_and_logs_only_status(self):
+        with patch.dict(os.environ, {"GOTIFY_URL": self.base}):
+            notify.deliver(self.stop())
+        self.assertEqual(self.server.leaks, [])
+        log = (self.tmp / "data" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("gotify HTTP_302", log)
+        self.assertIn("delivery_failed NO_TOOL_CALL", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)
+
+    def test_summarizer_redirect_is_not_followed_and_falls_back_to_preview(self):
+        with patch.dict(os.environ, {
+            "GOTIFY_URL": f"{self.base}/ok",
+            "GOTIFY_NOTIFY_SUMMARIZER_MODEL": "synthetic-model",
+            "GOTIFY_NOTIFY_SUMMARIZER_ENDPOINT": f"{self.base}/v1",
+            "GOTIFY_NOTIFY_SUMMARIZER_API_KEY": TOKEN,
+        }):
+            notify.deliver(self.stop())
+        self.assertEqual(self.server.leaks, [])
+        self.assertEqual(
+            [m["message"] for m in self.server.messages],
+            ["Response finished: Fixed the failing test."],
+        )
+        log = (self.tmp / "data" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("summarizer_chat HTTP_302", log)
+        self.assertIn("summarizer_responses HTTP_302", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)

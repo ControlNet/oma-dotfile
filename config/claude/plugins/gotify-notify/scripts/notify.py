@@ -20,6 +20,8 @@ DEFAULT_MAX_CHARS = 280
 DEFAULT_HEAD = 80
 DEFAULT_TAIL = 80
 DEFAULT_DEDUP_WINDOW_SEC = 15
+# Notification payloads have no per-prompt ID; keep a brief window only for duplicate deliveries.
+DEFAULT_NOTIFICATION_DEDUP_WINDOW_SEC = 1
 DEFAULT_SUMMARIZER_TIMEOUT_SEC = 120
 MAX_LOG_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -110,15 +112,20 @@ def state_path() -> Path:
     return config_dir() / "gotify-notify" / "state.sqlite3"
 
 
-def dedup_window() -> int:
-    return env_int("CLAUDE_NOTIFY_DEDUP_WINDOW_SEC", DEFAULT_DEDUP_WINDOW_SEC)
+def dedup_window(event: object = None) -> int:
+    window = env_int("CLAUDE_NOTIFY_DEDUP_WINDOW_SEC", DEFAULT_DEDUP_WINDOW_SEC)
+    if event == "Notification":
+        return min(window, DEFAULT_NOTIFICATION_DEDUP_WINDOW_SEC)
+    return window
 
 
-def claim(key: str) -> bool:
-    window = dedup_window()
+def claim(key: str, window: int | None = None) -> bool:
+    base_window = dedup_window()
+    window = base_window if window is None else window
     if window <= 0:
         return True
-    now = int(time.time())
+    prune_window = max(window, base_window)
+    now = time.time()
     path = state_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -131,9 +138,10 @@ def claim(key: str) -> bool:
             )
             database.execute(
                 "DELETE FROM notifications WHERE "
-                "(state = 'sent' AND created_at < ?) OR "
+                "(key = ? AND state = 'sent' AND created_at <= ?) OR "
+                "(state = 'sent' AND created_at <= ?) OR "
                 "(state = 'pending' AND created_at < ?)",
-                (now - window, now - max(60, window * 4)),
+                (key, now - window, now - prune_window, now - max(60, prune_window * 4)),
             )
             try:
                 database.execute(
@@ -148,15 +156,15 @@ def claim(key: str) -> bool:
         return True
 
 
-def finish(key: str, sent: bool) -> None:
-    if dedup_window() <= 0:
+def finish(key: str, sent: bool, window: int | None = None) -> None:
+    if (dedup_window() if window is None else window) <= 0:
         return
     try:
         with closing(sqlite3.connect(state_path(), timeout=2)) as database, database:
             if sent:
                 database.execute(
                     "UPDATE notifications SET state = 'sent', created_at = ? WHERE key = ?",
-                    (int(time.time()), key),
+                    (time.time(), key),
                 )
             else:
                 database.execute("DELETE FROM notifications WHERE key = ?", (key,))
@@ -172,6 +180,17 @@ def endpoint(base: str, suffix: str) -> str:
     return base if base.endswith(suffix) else base + suffix
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def http_error_302(self, req, fp, code, msg, headers):
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def open_url(request: urllib.request.Request, timeout: int):
+    return urllib.request.build_opener(_NoRedirectHandler).open(request, timeout=timeout)
+
+
 def post_json(
     url: str, body: dict[str, object], headers: dict[str, str], timeout: int, stage: str
 ) -> dict[str, object] | None:
@@ -182,7 +201,7 @@ def post_json(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_url(request, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             log(stage, "response_too_large")
@@ -192,6 +211,7 @@ def post_json(
         parsed = json.loads(raw.decode("utf-8"))
         return parsed if isinstance(parsed, dict) else {}
     except urllib.error.HTTPError as error:
+        error.close()
         log(stage, f"HTTP_{error.code}")
     except (urllib.error.URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError) as error:
         log(stage, type(error).__name__)
@@ -353,7 +373,7 @@ def event_message(payload: dict[str, object]) -> tuple[str, str] | None:
 
 
 def dedup_key(payload: dict[str, object], message: str) -> str:
-    identity = payload.get("prompt_id") or payload.get("tool_use_id") or message
+    identity = payload.get("prompt_id") or payload.get("tool_use_id") or payload.get("notification_type") or message
     raw = "|".join((
         normalize_text(payload.get("session_id")),
         normalize_text(payload.get("hook_event_name")),
@@ -389,8 +409,8 @@ def main(arguments: list[str] | None = None) -> int:
     if not env_bool("GOTIFY_NOTIFY", True):
         return 0
     try:
-        payload = json.load(sys.stdin)
-    except (OSError, json.JSONDecodeError):
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return 0
     if not isinstance(payload, dict):
         return 0
@@ -400,13 +420,16 @@ def main(arguments: list[str] | None = None) -> int:
     message, summary_source = result
     message = truncate(message, env_int("CLAUDE_NOTIFY_MAX_CHARS", DEFAULT_MAX_CHARS, minimum=1))
     if options.dry_run:
-        print(json.dumps({"title": title(payload), "message": message}, ensure_ascii=False))
+        output = json.dumps({"title": title(payload), "message": message}, ensure_ascii=False) + "\n"
+        sys.stdout.buffer.write(output.encode("utf-8"))
+        sys.stdout.buffer.flush()
         return 0
     if gotify_config() is None:
         log("skip", "missing_gotify_config")
         return 0
+    window = dedup_window(payload.get("hook_event_name"))
     key = dedup_key(payload, message)
-    if not claim(key):
+    if not claim(key, window):
         log("skip", "deduplicated")
         return 0
     if summary_source:
@@ -415,7 +438,7 @@ def main(arguments: list[str] | None = None) -> int:
             prefix = "Subagent finished: " if payload.get("hook_event_name") == "SubagentStop" else "Response finished: "
             message = truncate(prefix + summary, env_int("CLAUDE_NOTIFY_MAX_CHARS", DEFAULT_MAX_CHARS, minimum=1))
     sent = push_gotify(payload, message)
-    finish(key, sent)
+    finish(key, sent, window)
     log("sent" if sent else "delivery_failed", normalize_text(payload.get("hook_event_name")))
     return 0
 

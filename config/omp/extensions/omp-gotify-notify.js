@@ -210,9 +210,11 @@ async function postJSON(url, body, headers, timeoutMs, stage) {
 				...headers,
 			},
 			body: JSON.stringify(body),
+			redirect: "manual",
 			signal: controller.signal,
 		});
 		if (!res.ok) {
+			await res.body?.cancel?.().catch?.(() => {});
 			logDiagnostic(stage, `HTTP ${res.status}`);
 			return null;
 		}
@@ -322,12 +324,15 @@ async function pushGotify(title, message) {
 				message,
 				priority: 5,
 			}),
+			redirect: "manual",
 			signal: controller.signal,
 		});
 		if (!response.ok) {
+			await response.body?.cancel?.().catch?.(() => {});
 			logDiagnostic("gotify", `HTTP ${response.status}`);
 			return false;
 		}
+		await response.body?.cancel?.().catch?.(() => {});
 		return true;
 	} catch (error) {
 		logDiagnostic("gotify", safeErrorName(error));

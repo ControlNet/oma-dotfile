@@ -1,12 +1,15 @@
 """Synthetic Claude events and credentials; network calls are mocked in all tests."""
 
+import http.server
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from support import TestCase
@@ -28,7 +31,7 @@ class NotificationTests(TestCase):
         }, clear=True))
         self.post = self.enterContext(patch.object(notify, "post_json", return_value={}))
         self.enterContext(patch.object(
-            notify.urllib.request, "urlopen",
+            notify, "open_url",
             side_effect=AssertionError("Real network requests are forbidden"),
         ))
 
@@ -41,7 +44,8 @@ class NotificationTests(TestCase):
         }
 
     def run_event(self, payload, args=None):
-        with patch.object(sys, "stdin", io.StringIO(json.dumps(payload))):
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")):
             return notify.main(args or [])
 
     def test_stop_sends_final_reply_with_project_title(self):
@@ -82,12 +86,19 @@ class NotificationTests(TestCase):
         self.post.assert_called_once()
 
     def test_toggles_and_subagent_opt_in(self):
-        with patch.dict(os.environ, {"CLAUDE_NOTIFY_COMPLETE": "false"}):
-            self.run_event(self.event())
+        for off_value in ("0", "false", "no", "off", " FALSE "):
+            with self.subTest(off_value=off_value), patch.dict(os.environ, {"CLAUDE_NOTIFY_COMPLETE": off_value}):
+                self.run_event(self.event())
         self.post.assert_not_called()
-        with patch.dict(os.environ, {"CLAUDE_NOTIFY_SUBAGENT": "true"}):
-            self.run_event(self.event("SubagentStop", agent_id="child"))
-        self.post.assert_called_once()
+        for on_value in ("1", "true", "yes", "on", " YES "):
+            with self.subTest(on_value=on_value), patch.dict(os.environ, {"CLAUDE_NOTIFY_SUBAGENT": on_value}):
+                self.post.reset_mock()
+                self.run_event(self.event("SubagentStop", agent_id="child", prompt_id=f"p-{on_value}"))
+                self.post.assert_called_once()
+        with patch.dict(os.environ, {"GOTIFY_NOTIFY": "", "CLAUDE_NOTIFY_COMPLETE": "  "}):
+            self.post.reset_mock()
+            self.run_event(self.event(prompt_id="empty-toggle"))
+            self.post.assert_called_once()
 
     def test_gotify_notify_off_silences_every_event(self):
         with patch.dict(os.environ, {"GOTIFY_NOTIFY": "0"}):
@@ -102,6 +113,46 @@ class NotificationTests(TestCase):
             self.run_event(self.event(prompt_id="another-prompt"))
             self.assertEqual(self.post.call_count, 2)
             self.assertEqual(summary.call_count, 2)
+
+    def test_separate_permission_prompts_notify_while_duplicate_delivery_is_deduplicated(self):
+        now = [1000.0]
+        prompt = {
+            "hook_event_name": "Notification",
+            "session_id": "synthetic-session",
+            "cwd": "/work/project",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission to use Bash",
+        }
+        with patch.object(notify.time, "time", side_effect=lambda: now[0]):
+            self.run_event(prompt)
+            now[0] = 1000.3
+            self.run_event(prompt)
+            now[0] = 1003.0
+            self.run_event(prompt)
+        self.assertEqual(self.post.call_count, 2)
+        log = (Path(self.tmp) / "logs" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("skip deduplicated", log)
+
+    def test_notification_dedup_does_not_shorten_stop_dedup_window(self):
+        now = [1000.0]
+        stop = self.event()
+        prompt = {
+            "hook_event_name": "Notification",
+            "session_id": "synthetic-session",
+            "cwd": "/work/project",
+            "notification_type": "permission_prompt",
+            "message": "Claude needs your permission to use Bash",
+        }
+        with patch.object(notify.time, "time", side_effect=lambda: now[0]):
+            self.run_event(stop)
+            now[0] = 1003.0
+            self.run_event(prompt)
+            now[0] = 1005.0
+            self.run_event(stop)
+            self.assertEqual(self.post.call_count, 2)
+            now[0] = 1016.0
+            self.run_event(stop)
+            self.assertEqual(self.post.call_count, 3)
 
     def test_failed_delivery_can_retry(self):
         self.post.side_effect = [None, {}]
@@ -122,18 +173,45 @@ class NotificationTests(TestCase):
         self.assertFalse((Path(self.tmp) / "gotify-notify" / "state.sqlite3").exists())
 
     def test_dry_run_never_uses_network_or_state(self):
-        with patch.object(sys, "stdout", io.StringIO()) as out:
+        out = io.BytesIO()
+        with patch.object(sys, "stdout", io.TextIOWrapper(out, encoding="utf-8")):
             self.run_event(self.event(), ["--dry-run"])
-            self.assertIn("Response finished", json.loads(out.getvalue())["message"])
+            self.assertIn("Response finished", json.loads(out.getvalue().decode("utf-8"))["message"])
         self.post.assert_not_called()
         self.assertEqual(list(Path(self.tmp).iterdir()), [])
 
     def test_invalid_input_exits_without_control_output(self):
-        for raw in ["not json", "[]", "null", '{"hook_event_name": []}']:
-            with patch.object(sys, "stdin", io.StringIO(raw)), patch.object(sys, "stdout", io.StringIO()) as out:
+        for raw in [b"not json", b"[]", b"null", b'{"hook_event_name": []}', b"\xff\xfe"]:
+            out = io.BytesIO()
+            with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")), \
+                    patch.object(sys, "stdout", io.TextIOWrapper(out, encoding="utf-8")):
                 self.assertEqual(notify.main([]), 0)
-                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(out.getvalue(), b"")
         self.post.assert_not_called()
+
+    def test_utf8_stdin_and_dry_run_work_under_non_utf8_locale(self):
+        payload = json.dumps(
+            {"hook_event_name": "Stop", "cwd": "/x/p", "last_assistant_message": "已修复 ✅"},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        env = {"CLAUDE_CONFIG_DIR": self.tmp, "PYTHONIOENCODING": "gbk",
+               "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows")}
+        result = subprocess.run(
+            [sys.executable, str(PLUGIN / "scripts" / "notify.py"), "--dry-run"],
+            input=payload, capture_output=True, env=env, timeout=15, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+        self.assertEqual(json.loads(result.stdout.decode("utf-8"))["message"], "Response finished: 已修复 ✅")
+
+    def test_undecodable_stdin_exits_quietly(self):
+        env = {"CLAUDE_CONFIG_DIR": self.tmp, "PYTHONIOENCODING": "gbk",
+               "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows")}
+        result = subprocess.run(
+            [sys.executable, str(PLUGIN / "scripts" / "notify.py")],
+            input=b'{"hook_event_name":"Stop","last_assistant_message":"\xff\xfe"}',
+            capture_output=True, env=env, timeout=15, check=False,
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
 
     def test_summary_fallback_and_unicode_limit(self):
         with patch.dict(os.environ, {"CLAUDE_NOTIFY_MAX_CHARS": "40"}), patch.object(notify, "summarize", return_value=""):
@@ -170,7 +248,7 @@ class NotificationTests(TestCase):
         self.assertEqual(self.post.call_args.args[3], 300)
 
     def test_network_errors_do_not_log_request_or_credentials(self):
-        with patch.object(notify.urllib.request, "urlopen", side_effect=OSError("sensitive request details")):
+        with patch.object(notify, "open_url", side_effect=OSError("sensitive request details")):
             self.assertIsNone(self.post._mock_wraps)
             # Call the real implementation, bypassing the delivery mock.
             result = ORIGINAL_POST("https://gotify.invalid/message", {}, {}, 1, "gotify")
@@ -182,6 +260,97 @@ class NotificationTests(TestCase):
 
 
 ORIGINAL_POST = notify.post_json
+
+
+class RedirectStandIn(http.server.ThreadingHTTPServer):
+    def __init__(self):
+        self.leaks: list[tuple[str, str, dict[str, str]]] = []
+        self.messages: list[dict[str, object]] = []
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _handle(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b""
+                if self.path.startswith("/leak-target"):
+                    server.leaks.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                if self.path == "/ok/message":
+                    server.messages.append(json.loads(raw))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_address[1]}/leak-target?secret=loc")
+                self.end_headers()
+                self.wfile.write(b"secret-redirect-body")
+
+            do_GET = _handle
+            do_POST = _handle
+
+            def log_message(self, format, *args):
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class RedirectTests(TestCase):
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.server = RedirectStandIn()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def run_stop(self, env):
+        payload = json.dumps({
+            "hook_event_name": "Stop",
+            "session_id": "synthetic-session",
+            "prompt_id": "synthetic-prompt",
+            "cwd": "/work/project",
+            "last_assistant_message": "Implemented the requested change.",
+        }).encode("utf-8")
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")):
+            self.assertEqual(notify.main([]), 0)
+
+    def test_gotify_redirect_is_not_followed_and_logs_only_status(self):
+        self.run_stop({
+            "CLAUDE_CONFIG_DIR": self.tmp,
+            "GOTIFY_URL": self.base,
+            "GOTIFY_TOKEN_FOR_CLAUDE": "synthetic-test-only-not-a-credential",
+        })
+        self.assertEqual(self.server.leaks, [])
+        log = (Path(self.tmp) / "logs" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("gotify HTTP_302", log)
+        self.assertIn("delivery_failed Stop", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)
+
+    def test_summarizer_redirect_is_not_followed_and_falls_back_to_preview(self):
+        self.run_stop({
+            "CLAUDE_CONFIG_DIR": self.tmp,
+            "GOTIFY_URL": f"{self.base}/ok",
+            "GOTIFY_TOKEN_FOR_CLAUDE": "synthetic-test-only-not-a-credential",
+            "GOTIFY_NOTIFY_SUMMARIZER_MODEL": "synthetic-model",
+            "GOTIFY_NOTIFY_SUMMARIZER_ENDPOINT": f"{self.base}/v1",
+            "GOTIFY_NOTIFY_SUMMARIZER_API_KEY": "synthetic-test-only-not-a-credential",
+        })
+        self.assertEqual(self.server.leaks, [])
+        self.assertEqual(
+            [m["message"] for m in self.server.messages],
+            ["Response finished: Implemented the requested change."],
+        )
+        log = (Path(self.tmp) / "logs" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("summarizer_chat HTTP_302", log)
+        self.assertIn("summarizer_responses HTTP_302", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)
 
 
 class PluginInstallTests(TestCase):

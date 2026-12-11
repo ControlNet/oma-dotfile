@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import OmpGotifyNotify from "../config/omp/extensions/omp-gotify-notify.js";
+
+const REAL_FETCH = globalThis.fetch;
 
 const MANAGED_ENV = [
 	"GOTIFY_URL",
@@ -77,7 +80,7 @@ test.beforeEach(() => {
 
 test.afterEach(() => {
 	resetEnv();
-	delete global.fetch;
+	globalThis.fetch = REAL_FETCH;
 });
 
 test("skips agent_end when OMP has scheduled a continuation", async () => {
@@ -328,10 +331,104 @@ test("a subsequent goal completion cannot turn an earlier progress stop into a n
 	assert.match(JSON.parse(harness.calls[0].options.body).message, /Actual final result/);
 });
 
-test("GOTIFY_NOTIFY=0 registers no handlers", () => {
+test("GOTIFY_NOTIFY and event toggles share standard spellings and empty defaults", async () => {
+	for (const offValue of ["0", "false", "no", "off", " FALSE "]) {
+		resetEnv();
+		process.env.GOTIFY_NOTIFY = offValue;
+		const { handlers } = createHarness();
+		assert.equal(handlers.size, 0, `expected GOTIFY_NOTIFY=${JSON.stringify(offValue)} to disable`);
+	}
+	for (const onValue of ["", "   ", "1", "true", "yes", "on", " YES "]) {
+		resetEnv();
+		enableGotify();
+		process.env.GOTIFY_NOTIFY = onValue;
+		process.env.OMP_NOTIFY_COMPLETE = onValue;
+		const harness = createHarness();
+		await runAgentEnd(harness, { messages: [assistant("end_turn", "Done")] });
+		assert.equal(harness.calls.length, 1, `expected ${JSON.stringify(onValue)} to stay on`);
+	}
 	resetEnv();
-	process.env.GOTIFY_NOTIFY = "0";
-	const { handlers } = createHarness();
-	assert.equal(handlers.size, 0);
-	resetEnv();
+});
+
+async function withRedirectServer(fn) {
+	const leaks = [];
+	const messages = [];
+	const server = http.createServer((req, res) => {
+		let body = "";
+		req.on("data", (chunk) => { body += chunk; });
+		req.on("end", () => {
+			if (req.url.startsWith("/leak-target")) {
+				leaks.push({ method: req.method, url: req.url, headers: req.headers });
+				res.writeHead(200);
+				res.end("{}");
+				return;
+			}
+			if (req.url === "/ok/message") {
+				messages.push(JSON.parse(body));
+				res.writeHead(200);
+				res.end("{}");
+				return;
+			}
+			res.writeHead(302, {
+				Location: `http://127.0.0.1:${server.address().port}/leak-target?secret=loc`,
+			});
+			res.end("secret-redirect-body");
+		});
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const base = `http://127.0.0.1:${server.address().port}`;
+	try {
+		await fn({ base, leaks, messages });
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+	}
+}
+
+test("does not follow Gotify redirects and logs only the status code", async () => {
+	const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-redirect-test-"));
+	try {
+		await withRedirectServer(async ({ base, leaks }) => {
+			const logFile = path.join(tempDir, "gotify.log");
+			process.env.OMP_NOTIFY_LOG_FILE = logFile;
+			process.env.GOTIFY_URL = base;
+			process.env.GOTIFY_TOKEN_FOR_OMP = "test-token";
+			globalThis.fetch = REAL_FETCH;
+			const handlers = new Map();
+			OmpGotifyNotify({ on(name, handler) { handlers.set(name, handler); } });
+			await handlers.get("agent_end")({ messages: [assistant("end_turn", "Done")] }, context());
+			assert.deepEqual(leaks, []);
+			const log = fs.readFileSync(logFile, "utf8");
+			assert.match(log, /gotify HTTP 302/);
+			assert.doesNotMatch(log, /leak-target|secret-redirect-body|test-token/);
+		});
+	} finally {
+		fs.rmSync(tempDir, { recursive: true, force: true });
+	}
+});
+
+test("does not follow summarizer redirects and falls back to plain preview", async () => {
+	const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-redirect-test-"));
+	try {
+		await withRedirectServer(async ({ base, leaks, messages }) => {
+			const logFile = path.join(tempDir, "gotify.log");
+			process.env.OMP_NOTIFY_LOG_FILE = logFile;
+			process.env.GOTIFY_URL = `${base}/ok`;
+			process.env.GOTIFY_TOKEN_FOR_OMP = "test-token";
+			process.env.GOTIFY_NOTIFY_SUMMARIZER_MODEL = "synthetic-model";
+			process.env.GOTIFY_NOTIFY_SUMMARIZER_ENDPOINT = `${base}/v1`;
+			process.env.GOTIFY_NOTIFY_SUMMARIZER_API_KEY = "test-api-key";
+			globalThis.fetch = REAL_FETCH;
+			const handlers = new Map();
+			OmpGotifyNotify({ on(name, handler) { handlers.set(name, handler); } });
+			await handlers.get("agent_end")({ messages: [assistant("end_turn", "Finished cleanly.")] }, context());
+			assert.deepEqual(leaks, []);
+			assert.deepEqual(messages.map((m) => m.message), ["✅ Finished cleanly."]);
+			const log = fs.readFileSync(logFile, "utf8");
+			assert.match(log, /summarizer\.chat HTTP 302/);
+			assert.match(log, /summarizer\.responses HTTP 302/);
+			assert.doesNotMatch(log, /leak-target|secret-redirect-body|test-api-key/);
+		});
+	} finally {
+		fs.rmSync(tempDir, { recursive: true, force: true });
+	}
 });
