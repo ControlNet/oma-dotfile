@@ -33,6 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/ControlNet/oma-dotfile/master/pull.
   `curl -fsSL https://raw.githubusercontent.com/ControlNet/oma-dotfile/master/pull.py | python3 - --check`).
   Pass the same mode used to install: an install made with `--oauth` must be checked with
   `--oauth`, or every routed file shows as different. `--dry-run` and `--check` cannot be combined.
+- Neither option writes a config file, but both still run the agents' read-only listings
+  (`codex plugin list`, `claude plugin list`), and those CLIs may update their own state, such
+  as a refreshed login token.
 
 ## OpenAI OAuth
 

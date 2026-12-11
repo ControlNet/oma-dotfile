@@ -70,3 +70,20 @@ position by position before pushing with `--force-with-lease`.
 
 After a rewrite the old commits stay reachable on GitHub by hash until it garbage-collects them,
 and an Actions run keeps the old commit subject as its title until the run is deleted.
+
+## Follow-up features (2026-12-11)
+
+- `tests/notifier-parity.json` is one case table run against all five notifiers
+  (`tests/test_notifier_parity.py` for Codex, Claude and agy, `tests/notifier-parity.test.mjs`
+  for OMP and OpenCode), through each notifier's real entry point. It covers the
+  `GOTIFY_NOTIFY` and completion toggles, titles, truncation, token fallback and a 302 answer.
+  OpenCode's V1 differences are listed in the table under `known_differences` and skipped for
+  OpenCode only. It found one bug: agy's `deliver()` ignored `GOTIFY_NOTIFY`.
+- Differences the table works around by setting values explicitly, not fixed: default
+  HEAD/TAIL is 50/50 for Codex, OMP and OpenCode and 80/80 for Claude and agy; Claude and OMP fall
+  back to more per-agent tokens than the README lists; `MAX_CHARS <= 0` falls back to 280 in
+  Codex and OpenCode but clamps to 1 elsewhere; Codex keeps its dedup entry after a failed push.
+- `--dry-run` and `--check` go through `Files(dry_run=True)` and `Runner.mutate`. Installing
+  commands are recorded instead of run, and the steps that depend on them are listed as not
+  checked. A real `--check` on a machine runs `codex plugin list` and `claude plugin list`,
+  which touched `auth.json` in the Codex home and `.claude.json` in the Claude config dir.
