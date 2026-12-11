@@ -40,12 +40,18 @@ const IDLE_CONFIRM_MS = Number.isFinite(IDLE_CONFIRM_MS_RAW)
 const DIAGNOSTIC_TOAST_WINDOW_MS = 60000;
 const MAX_LOG_BYTES = 256 * 1024; // then the log moves to .1, as the OMP and Claude notifiers do
 
+function envBool(name, fallback) {
+  const raw = (process.env[name] || "").trim().toLowerCase();
+  if (!raw) return fallback;
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+}
+
 // Event notification toggles
-const NOTIFY_COMPLETE = process.env.OPENCODE_NOTIFY_COMPLETE !== "false";
-const NOTIFY_SUBAGENT = process.env.OPENCODE_NOTIFY_SUBAGENT === "true";
-const NOTIFY_PERMISSION = process.env.OPENCODE_NOTIFY_PERMISSION !== "false";
-const NOTIFY_ERROR = process.env.OPENCODE_NOTIFY_ERROR !== "false";
-const NOTIFY_QUESTION = process.env.OPENCODE_NOTIFY_QUESTION !== "false";
+const NOTIFY_COMPLETE = envBool("OPENCODE_NOTIFY_COMPLETE", true);
+const NOTIFY_SUBAGENT = envBool("OPENCODE_NOTIFY_SUBAGENT", false);
+const NOTIFY_PERMISSION = envBool("OPENCODE_NOTIFY_PERMISSION", true);
+const NOTIFY_ERROR = envBool("OPENCODE_NOTIFY_ERROR", true);
+const NOTIFY_QUESTION = envBool("OPENCODE_NOTIFY_QUESTION", true);
 
 // LLM Summarization config
 const SUMMARIZER_MODEL = (process.env.GOTIFY_NOTIFY_SUMMARIZER_MODEL || "").trim();
@@ -293,10 +299,7 @@ function googleGenerateContentURL(endpoint, model) {
 }
 
 function shouldTryResponsesEndpoint(endpoint) {
-  const override = (process.env.GOTIFY_NOTIFY_SUMMARIZER_RESPONSES || "").trim().toLowerCase();
-  if (["1", "true", "yes", "on"].includes(override)) return true;
-  if (["0", "false", "no", "off"].includes(override)) return false;
-  return !isGoogleAIStudioEndpoint(endpoint);
+  return envBool("GOTIFY_NOTIFY_SUMMARIZER_RESPONSES", !isGoogleAIStudioEndpoint(endpoint));
 }
 
 function summarizerHeaders(endpoint, apiKey) {
@@ -599,8 +602,7 @@ async function isChildSession(client, sessionID) {
 }
 
 export const GotifyNotify = async ({ client, directory, worktree, project }) => {
-    const gotifyNotify = (process.env.GOTIFY_NOTIFY || "").trim().toLowerCase();
-    if (gotifyNotify && !["1", "true", "yes", "on"].includes(gotifyNotify)) return {};
+    if (!envBool("GOTIFY_NOTIFY", true)) return {};
     const defaultCwd = getOpenCodeCwd({ directory, worktree, project });
    const lastSent = new Map();
     const pendingIdleTimers = new Map();

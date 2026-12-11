@@ -86,12 +86,19 @@ class NotificationTests(TestCase):
         self.post.assert_called_once()
 
     def test_toggles_and_subagent_opt_in(self):
-        with patch.dict(os.environ, {"CLAUDE_NOTIFY_COMPLETE": "false"}):
-            self.run_event(self.event())
+        for off_value in ("0", "false", "no", "off", " FALSE "):
+            with self.subTest(off_value=off_value), patch.dict(os.environ, {"CLAUDE_NOTIFY_COMPLETE": off_value}):
+                self.run_event(self.event())
         self.post.assert_not_called()
-        with patch.dict(os.environ, {"CLAUDE_NOTIFY_SUBAGENT": "true"}):
-            self.run_event(self.event("SubagentStop", agent_id="child"))
-        self.post.assert_called_once()
+        for on_value in ("1", "true", "yes", "on", " YES "):
+            with self.subTest(on_value=on_value), patch.dict(os.environ, {"CLAUDE_NOTIFY_SUBAGENT": on_value}):
+                self.post.reset_mock()
+                self.run_event(self.event("SubagentStop", agent_id="child", prompt_id=f"p-{on_value}"))
+                self.post.assert_called_once()
+        with patch.dict(os.environ, {"GOTIFY_NOTIFY": "", "CLAUDE_NOTIFY_COMPLETE": "  "}):
+            self.post.reset_mock()
+            self.run_event(self.event(prompt_id="empty-toggle"))
+            self.post.assert_called_once()
 
     def test_gotify_notify_off_silences_every_event(self):
         with patch.dict(os.environ, {"GOTIFY_NOTIFY": "0"}):

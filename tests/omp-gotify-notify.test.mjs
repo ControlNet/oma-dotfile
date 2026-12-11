@@ -331,11 +331,22 @@ test("a subsequent goal completion cannot turn an earlier progress stop into a n
 	assert.match(JSON.parse(harness.calls[0].options.body).message, /Actual final result/);
 });
 
-test("GOTIFY_NOTIFY=0 registers no handlers", () => {
-	resetEnv();
-	process.env.GOTIFY_NOTIFY = "0";
-	const { handlers } = createHarness();
-	assert.equal(handlers.size, 0);
+test("GOTIFY_NOTIFY and event toggles share standard spellings and empty defaults", async () => {
+	for (const offValue of ["0", "false", "no", "off", " FALSE "]) {
+		resetEnv();
+		process.env.GOTIFY_NOTIFY = offValue;
+		const { handlers } = createHarness();
+		assert.equal(handlers.size, 0, `expected GOTIFY_NOTIFY=${JSON.stringify(offValue)} to disable`);
+	}
+	for (const onValue of ["", "   ", "1", "true", "yes", "on", " YES "]) {
+		resetEnv();
+		enableGotify();
+		process.env.GOTIFY_NOTIFY = onValue;
+		process.env.OMP_NOTIFY_COMPLETE = onValue;
+		const harness = createHarness();
+		await runAgentEnd(harness, { messages: [assistant("end_turn", "Done")] });
+		assert.equal(harness.calls.length, 1, `expected ${JSON.stringify(onValue)} to stay on`);
+	}
 	resetEnv();
 });
 

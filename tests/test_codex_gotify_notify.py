@@ -103,9 +103,36 @@ class RecapNotificationTests(TestCase):
         self.assert_skipped("conversation_recap")
 
     def test_gotify_notify_off_skips_before_scans_summary_and_delivery(self):
-        with patch.dict(os.environ, {"GOTIFY_NOTIFY": "0"}):
-            self.run_event("Fix the failing test.")
-        self.assert_skipped("gotify_notify_off")
+        for off_value in ("0", "false", "no", "off", " FALSE "):
+            with self.subTest(value=off_value):
+                self.push.reset_mock()
+                self.log.reset_mock()
+                with patch.dict(os.environ, {"GOTIFY_NOTIFY": off_value}):
+                    self.run_event("Fix the failing test.")
+                self.assert_skipped("gotify_notify_off")
+
+    def test_empty_and_true_toggle_values_use_shared_spellings(self):
+        for on_value in ("", "   ", "1", "true", "yes", "on", " YES "):
+            with self.subTest(gotify_notify=on_value):
+                self.push.reset_mock()
+                with patch.dict(os.environ, {"GOTIFY_NOTIFY": on_value}):
+                    self.run_event("Fix the failing test.")
+                self.push.assert_called_once()
+
+        completion = {
+            "type": "agent-turn-complete",
+            "thread-id": "synthetic-thread",
+            "last-assistant-message": "Done.",
+        }
+        with patch.dict(os.environ, {"CODEX_NOTIFY_COMPLETE": "", "OPENCODE_NOTIFY_COMPLETE": ""}):
+            self.assertEqual(notify._extract_message(completion, False)[0], "✅ Done.")
+        with patch.dict(os.environ, {"CODEX_NOTIFY_COMPLETE": "", "OPENCODE_NOTIFY_COMPLETE": "0"}):
+            self.assertEqual(notify._extract_message(completion, False), ("", ""))
+        subagent = {"type": "subagent-complete", "thread-id": "synthetic-thread"}
+        with patch.dict(os.environ, {"CODEX_NOTIFY_SUBAGENT": "", "OPENCODE_NOTIFY_SUBAGENT": "on"}):
+            self.assertEqual(notify._extract_message(subagent, False), ("✅ Subagent task completed", ""))
+        with patch.dict(os.environ, {"CODEX_NOTIFY_SUBAGENT": "", "OPENCODE_NOTIFY_SUBAGENT": ""}):
+            self.assertEqual(notify._extract_message(subagent, False), ("", ""))
 
     def test_ordinary_completion_with_recap_output_still_notifies(self):
         self.run_event("Summarize our conversation.")

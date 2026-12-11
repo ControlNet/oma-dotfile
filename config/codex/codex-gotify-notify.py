@@ -264,6 +264,14 @@ def _is_true(raw: str) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+def _env_bool(*names: str, default: bool) -> bool:
+    for name in names:
+        value = _env(name)
+        if value:
+            return _is_true(value)
+    return default
+
+
 def _get_summarizer_config() -> tuple[str, str, str] | None:
     model = _env("GOTIFY_NOTIFY_SUMMARIZER_MODEL")
     endpoint = _normalize_base(_env("GOTIFY_NOTIFY_SUMMARIZER_ENDPOINT"))
@@ -1200,11 +1208,11 @@ def _extract_message(payload: dict[str, object], include_prompt: bool) -> tuple[
 
     head = _parse_int(_env_first("CODEX_NOTIFY_HEAD", "OPENCODE_NOTIFY_HEAD", default=str(DEFAULT_HEAD)), DEFAULT_HEAD)
     tail = _parse_int(_env_first("CODEX_NOTIFY_TAIL", "OPENCODE_NOTIFY_TAIL", default=str(DEFAULT_TAIL)), DEFAULT_TAIL)
-    notify_complete = _is_true(_env_first("CODEX_NOTIFY_COMPLETE", "OPENCODE_NOTIFY_COMPLETE", default="true"))
-    notify_subagent = _is_true(_env_first("CODEX_NOTIFY_SUBAGENT", "OPENCODE_NOTIFY_SUBAGENT", default="false"))
-    notify_permission = _is_true(_env_first("CODEX_NOTIFY_PERMISSION", "OPENCODE_NOTIFY_PERMISSION", default="true"))
-    notify_error = _is_true(_env_first("CODEX_NOTIFY_ERROR", "OPENCODE_NOTIFY_ERROR", default="true"))
-    notify_question = _is_true(_env_first("CODEX_NOTIFY_QUESTION", "OPENCODE_NOTIFY_QUESTION", default="true"))
+    notify_complete = _env_bool("CODEX_NOTIFY_COMPLETE", "OPENCODE_NOTIFY_COMPLETE", default=True)
+    notify_subagent = _env_bool("CODEX_NOTIFY_SUBAGENT", "OPENCODE_NOTIFY_SUBAGENT", default=False)
+    notify_permission = _env_bool("CODEX_NOTIFY_PERMISSION", "OPENCODE_NOTIFY_PERMISSION", default=True)
+    notify_error = _env_bool("CODEX_NOTIFY_ERROR", "OPENCODE_NOTIFY_ERROR", default=True)
+    notify_question = _env_bool("CODEX_NOTIFY_QUESTION", "OPENCODE_NOTIFY_QUESTION", default=True)
     is_subagent = _is_subagent_event(payload, event_lower)
 
     if _is_auto_approval_event(payload):
@@ -1339,7 +1347,7 @@ def _push_gotify(base_url: str, token: str, title: str, message: str) -> None:
 
 def main() -> int:
     _log_line("run_start")
-    if not _is_true(_env("GOTIFY_NOTIFY", "true")):
+    if not _env_bool("GOTIFY_NOTIFY", default=True):
         _log_line("run_skip reason=gotify_notify_off")
         return 0
     payload: dict[str, object] | None = None
@@ -1389,14 +1397,14 @@ def main() -> int:
         _log_line(f"run_skip reason=codex_acp event={event_type} thread_id={thread_id}")
         return 0
 
-    notify_noninteractive = _is_true(
-        _env_first("CODEX_NOTIFY_NONINTERACTIVE", "OPENCODE_NOTIFY_NONINTERACTIVE", default="false")
+    notify_noninteractive = _env_bool(
+        "CODEX_NOTIFY_NONINTERACTIVE", "OPENCODE_NOTIFY_NONINTERACTIVE", default=False
     )
     if not notify_noninteractive and thread_id != "-" and _is_noninteractive_root_thread(thread_id):
         _log_line(f"run_skip reason=noninteractive_root_session event={event_type} thread_id={thread_id}")
         return 0
 
-    notify_goal_continuation = _is_true(_env("CODEX_NOTIFY_GOAL_CONTINUATION", "false"))
+    notify_goal_continuation = _env_bool("CODEX_NOTIFY_GOAL_CONTINUATION", default=False)
     if (
         not notify_goal_continuation
         and event_type == "agent-turn-complete"
@@ -1412,8 +1420,8 @@ def main() -> int:
         _log_line("run_skip reason=missing_gotify_config")
         return 0
 
-    include_prompt = _is_true(
-        _env_first("CODEX_NOTIFY_INCLUDE_PROMPT", "OPENCODE_NOTIFY_INCLUDE_PROMPT", default="false")
+    include_prompt = _env_bool(
+        "CODEX_NOTIFY_INCLUDE_PROMPT", "OPENCODE_NOTIFY_INCLUDE_PROMPT", default=False
     )
     message, summarize_source = _extract_message(payload, include_prompt)
     if not message:

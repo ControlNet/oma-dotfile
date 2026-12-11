@@ -107,9 +107,20 @@ class EventTests(NotifierTestCase):
                 self.assertIsNone(notify.event_message(payload))
 
     def test_toggles(self):
-        with patch.dict(os.environ, {"AGY_NOTIFY_COMPLETE": "0", "AGY_NOTIFY_ERROR": "false"}):
-            self.assertIsNone(notify.event_message(self.stop()))
-            self.assertIsNone(notify.event_message(self.stop(terminationReason="ERROR")))
+        for off_value in ("0", "false", "no", "off", " FALSE "):
+            with self.subTest(off_value=off_value), patch.dict(os.environ, {
+                "AGY_NOTIFY_COMPLETE": off_value,
+                "AGY_NOTIFY_ERROR": off_value,
+            }):
+                self.assertIsNone(notify.event_message(self.stop()))
+                self.assertIsNone(notify.event_message(self.stop(terminationReason="ERROR")))
+        for on_value in ("", "   ", "1", "true", "yes", "on", " YES "):
+            with self.subTest(on_value=on_value), patch.dict(os.environ, {
+                "GOTIFY_NOTIFY": on_value,
+                "AGY_NOTIFY_COMPLETE": on_value,
+            }):
+                self.assertTrue(notify.env_bool("GOTIFY_NOTIFY", True))
+                self.assertIsNotNone(notify.event_message(self.stop()))
 
     def test_the_title_names_the_workspace_not_the_hook_dir(self):
         # agy runs hooks in the plugin dir; the payload names where the agent works.
