@@ -85,5 +85,11 @@ and an Actions run keeps the old commit subject as its title until the run is de
   Codex and OpenCode but clamps to 1 elsewhere; Codex keeps its dedup entry after a failed push.
 - `--dry-run` and `--check` go through `Files(dry_run=True)` and `Runner.mutate`. Installing
   commands are recorded instead of run, and the steps that depend on them are listed as not
-  checked. A real `--check` on a machine runs `codex plugin list` and `claude plugin list`,
-  which touched `auth.json` in the Codex home and `.claude.json` in the Claude config dir.
+  checked. A real `--check` on a machine runs `codex plugin list` and `claude plugin list`;
+  during one, `auth.json` in the Codex home was rewritten (a token refresh, as far as can be
+  told without reading it). Claude Code files changed too, but a Claude Code session was running
+  at the same time, so those cannot be pinned on the check.
+- `npm pack` for omo-herdr-dag is gated like an installer, though it only writes to the run's
+  scratch dir and npm's cache. So `--check` always lists omo-herdr-dag as not checked where OMO
+  Native and Herdr are present. Letting `npm pack` run and gating only `node ... install` would
+  let the existing install-state comparison report it.
