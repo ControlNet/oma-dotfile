@@ -180,6 +180,17 @@ def endpoint(base: str, suffix: str) -> str:
     return base if base.endswith(suffix) else base + suffix
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def http_error_302(self, req, fp, code, msg, headers):
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def open_url(request: urllib.request.Request, timeout: int):
+    return urllib.request.build_opener(_NoRedirectHandler).open(request, timeout=timeout)
+
+
 def post_json(
     url: str, body: dict[str, object], headers: dict[str, str], timeout: int, stage: str
 ) -> dict[str, object] | None:
@@ -190,7 +201,7 @@ def post_json(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_url(request, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
         if len(raw) > MAX_RESPONSE_BYTES:
             log(stage, "response_too_large")
@@ -200,6 +211,7 @@ def post_json(
         parsed = json.loads(raw.decode("utf-8"))
         return parsed if isinstance(parsed, dict) else {}
     except urllib.error.HTTPError as error:
+        error.close()
         log(stage, f"HTTP_{error.code}")
     except (urllib.error.URLError, TimeoutError, OSError, UnicodeError, json.JSONDecodeError) as error:
         log(stage, type(error).__name__)

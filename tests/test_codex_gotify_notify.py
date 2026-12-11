@@ -1,6 +1,7 @@
 """Synthetic notification events; all delivery and summarization are mocked."""
 
 from contextlib import closing
+import http.server
 import importlib.util
 import io
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from support import TestCase
@@ -56,7 +58,7 @@ class RecapNotificationTests(TestCase):
         )
         self.push = self.enterContext(patch.object(notify, "_push_gotify"))
         self.enterContext(patch.object(
-            notify.urllib.request, "urlopen",
+            notify, "_open_url",
             side_effect=AssertionError("Network access is forbidden in this test"),
         ))
 
@@ -187,7 +189,7 @@ class GoalContinuationTests(TestCase):
         self.enterContext(patch.object(notify, "_should_send", return_value=True))
         self.push = self.enterContext(patch.object(notify, "_push_gotify"))
         self.enterContext(patch.object(
-            notify.urllib.request, "urlopen",
+            notify, "_open_url",
             side_effect=AssertionError("Network access is forbidden in this test"),
         ))
 
@@ -329,7 +331,7 @@ class MessageTextTests(TestCase):
         self.enterContext(patch.object(notify, "_should_send", return_value=True))
         self.push = self.enterContext(patch.object(notify, "_push_gotify"))
         self.enterContext(patch.object(
-            notify.urllib.request, "urlopen",
+            notify, "_open_url",
             side_effect=AssertionError("Network access is forbidden in this test"),
         ))
 
@@ -379,6 +381,95 @@ class LogRotationTests(TestCase):
         # Then the old log moved aside and the new one holds only that line.
         self.assertEqual((home / "log" / "gotify-notify.log.1").stat().st_size, 256 * 1024)
         self.assertRegex(log.read_text(encoding="utf-8"), r"^\S+ pid=\d+ request_error\n$")
+
+
+class RedirectStandIn(http.server.ThreadingHTTPServer):
+    def __init__(self):
+        self.leaks: list[tuple[str, str, dict[str, str]]] = []
+        self.messages: list[dict[str, object]] = []
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _handle(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b""
+                if self.path.startswith("/leak-target"):
+                    server.leaks.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                if self.path == "/ok/message":
+                    server.messages.append(json.loads(raw))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_address[1]}/leak-target?secret=loc")
+                self.end_headers()
+                self.wfile.write(b"secret-redirect-body")
+
+            do_GET = _handle
+            do_POST = _handle
+
+            def log_message(self, format, *args):
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class RedirectTests(TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.server = RedirectStandIn()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.enterContext(patch.object(notify, "_is_codex_acp_process_tree", return_value=False))
+        self.enterContext(patch.object(notify, "_thread_source_flags", return_value={}))
+        self.enterContext(patch.object(notify, "_goal_will_auto_continue", return_value=False))
+        self.enterContext(patch.object(notify, "_should_send", return_value=True))
+
+    def run_completion(self, env):
+        payload = {
+            "type": "agent-turn-complete",
+            "thread-id": "synthetic-thread",
+            "input-messages": ["Fix the parser."],
+            "last-assistant-message": "Fixed the parser.",
+        }
+        with patch.dict(os.environ, {"CODEX_HOME": str(self.home), **env}, clear=True), \
+                patch.object(sys, "argv", [str(SCRIPT), json.dumps(payload)]):
+            self.assertEqual(notify.main(), 0)
+
+    def test_gotify_redirect_is_not_followed_and_logs_only_status(self):
+        self.run_completion({
+            "GOTIFY_URL": self.base,
+            "GOTIFY_TOKEN_FOR_CODEX": "synthetic-test-only-not-a-credential",
+        })
+        self.assertEqual(self.server.leaks, [])
+        log = (self.home / "log" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("gotify_push_failed status=302", log)
+        self.assertNotIn("run_success", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)
+
+    def test_summarizer_redirect_is_not_followed_and_falls_back_to_preview(self):
+        self.run_completion({
+            "GOTIFY_URL": f"{self.base}/ok",
+            "GOTIFY_TOKEN_FOR_CODEX": "synthetic-test-only-not-a-credential",
+            "GOTIFY_NOTIFY_SUMMARIZER_MODEL": "synthetic-model",
+            "GOTIFY_NOTIFY_SUMMARIZER_ENDPOINT": f"{self.base}/v1",
+            "GOTIFY_NOTIFY_SUMMARIZER_API_KEY": "synthetic-test-only-not-a-credential",
+        })
+        self.assertEqual(self.server.leaks, [])
+        self.assertEqual([m["message"] for m in self.server.messages], ["✅ Fixed the parser."])
+        log = (self.home / "log" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("http_error status=302", log)
+        self.assertIn("summarizer_failed fallback=preview", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)
 
 
 if __name__ == "__main__":

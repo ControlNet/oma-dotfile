@@ -304,6 +304,17 @@ def _google_generate_content_url(base_url: str, model: str) -> str:
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, direct_path, "", ""))
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def http_error_302(self, req, fp, code, msg, headers):
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def _open_url(req: urllib.request.Request, timeout: float):
+    return urllib.request.build_opener(_NoRedirectHandler).open(req, timeout=timeout)
+
+
 def _json_post(
     url: str,
     body: Mapping[str, object],
@@ -320,15 +331,21 @@ def _json_post(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as response:
+        with _open_url(req, timeout=timeout_sec) as response:
             payload = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         try:
-            detail = exc.read().decode("utf-8", errors="replace")
-        except OSError:
-            detail = ""
-        _log_line(f"http_error url={url} status={exc.code} detail={_log_preview(detail)}")
-        return None
+            if 300 <= exc.code < 400:
+                _log_line(f"http_error status={exc.code}")
+                return None
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")
+            except OSError:
+                detail = ""
+            _log_line(f"http_error url={url} status={exc.code} detail={_log_preview(detail)}")
+            return None
+        finally:
+            exc.close()
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         _log_line(f"request_error url={url} kind={type(exc).__name__} detail={_log_preview(exc)}")
         return None
@@ -1316,7 +1333,7 @@ def _push_gotify(base_url: str, token: str, title: str, message: str) -> None:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10):
+    with _open_url(req, timeout=10):
         return
 
 
@@ -1432,6 +1449,10 @@ def main() -> int:
     try:
         _push_gotify(gotify_url, gotify_token, title, message)
         _log_line(f"run_success event={event_type} message_chars={len(message)}")
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        _log_line(f"gotify_push_failed status={exc.code}")
+        return 0
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         _log_line(f"gotify_push_failed kind={type(exc).__name__} detail={_log_preview(exc)}")
         return 0

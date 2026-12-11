@@ -1,5 +1,6 @@
 """Synthetic Claude events and credentials; network calls are mocked in all tests."""
 
+import http.server
 import importlib.util
 import io
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from support import TestCase
@@ -29,7 +31,7 @@ class NotificationTests(TestCase):
         }, clear=True))
         self.post = self.enterContext(patch.object(notify, "post_json", return_value={}))
         self.enterContext(patch.object(
-            notify.urllib.request, "urlopen",
+            notify, "open_url",
             side_effect=AssertionError("Real network requests are forbidden"),
         ))
 
@@ -239,7 +241,7 @@ class NotificationTests(TestCase):
         self.assertEqual(self.post.call_args.args[3], 300)
 
     def test_network_errors_do_not_log_request_or_credentials(self):
-        with patch.object(notify.urllib.request, "urlopen", side_effect=OSError("sensitive request details")):
+        with patch.object(notify, "open_url", side_effect=OSError("sensitive request details")):
             self.assertIsNone(self.post._mock_wraps)
             # Call the real implementation, bypassing the delivery mock.
             result = ORIGINAL_POST("https://gotify.invalid/message", {}, {}, 1, "gotify")
@@ -251,6 +253,97 @@ class NotificationTests(TestCase):
 
 
 ORIGINAL_POST = notify.post_json
+
+
+class RedirectStandIn(http.server.ThreadingHTTPServer):
+    def __init__(self):
+        self.leaks: list[tuple[str, str, dict[str, str]]] = []
+        self.messages: list[dict[str, object]] = []
+        server = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def _handle(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b""
+                if self.path.startswith("/leak-target"):
+                    server.leaks.append((self.command, self.path, {k.lower(): v for k, v in self.headers.items()}))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                if self.path == "/ok/message":
+                    server.messages.append(json.loads(raw))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+                    return
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{server.server_address[1]}/leak-target?secret=loc")
+                self.end_headers()
+                self.wfile.write(b"secret-redirect-body")
+
+            do_GET = _handle
+            do_POST = _handle
+
+            def log_message(self, format, *args):
+                pass
+
+        super().__init__(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class RedirectTests(TestCase):
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.server = RedirectStandIn()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def run_stop(self, env):
+        payload = json.dumps({
+            "hook_event_name": "Stop",
+            "session_id": "synthetic-session",
+            "prompt_id": "synthetic-prompt",
+            "cwd": "/work/project",
+            "last_assistant_message": "Implemented the requested change.",
+        }).encode("utf-8")
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")):
+            self.assertEqual(notify.main([]), 0)
+
+    def test_gotify_redirect_is_not_followed_and_logs_only_status(self):
+        self.run_stop({
+            "CLAUDE_CONFIG_DIR": self.tmp,
+            "GOTIFY_URL": self.base,
+            "GOTIFY_TOKEN_FOR_CLAUDE": "synthetic-test-only-not-a-credential",
+        })
+        self.assertEqual(self.server.leaks, [])
+        log = (Path(self.tmp) / "logs" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("gotify HTTP_302", log)
+        self.assertIn("delivery_failed Stop", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)
+
+    def test_summarizer_redirect_is_not_followed_and_falls_back_to_preview(self):
+        self.run_stop({
+            "CLAUDE_CONFIG_DIR": self.tmp,
+            "GOTIFY_URL": f"{self.base}/ok",
+            "GOTIFY_TOKEN_FOR_CLAUDE": "synthetic-test-only-not-a-credential",
+            "GOTIFY_NOTIFY_SUMMARIZER_MODEL": "synthetic-model",
+            "GOTIFY_NOTIFY_SUMMARIZER_ENDPOINT": f"{self.base}/v1",
+            "GOTIFY_NOTIFY_SUMMARIZER_API_KEY": "synthetic-test-only-not-a-credential",
+        })
+        self.assertEqual(self.server.leaks, [])
+        self.assertEqual(
+            [m["message"] for m in self.server.messages],
+            ["Response finished: Implemented the requested change."],
+        )
+        log = (Path(self.tmp) / "logs" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("summarizer_chat HTTP_302", log)
+        self.assertIn("summarizer_responses HTTP_302", log)
+        self.assertNotIn("leak-target", log)
+        self.assertNotIn("secret-redirect-body", log)
 
 
 class PluginInstallTests(TestCase):
