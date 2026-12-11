@@ -55,8 +55,8 @@ Patterns used by `<skill-dir>/scripts/scan_secrets.py`, where `<skill-dir>` is t
 | Stripe Restricted Key | `rk_live_[A-Za-z0-9]{24,}` | |
 | Twilio API Key | `\bSK[a-f0-9]{32}\b` | |
 | SendGrid API Key | `SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}` | |
-| Discord Bot Token | `[MN][A-Za-z0-9]{23,}\.....\....` | |
-| Telegram Bot Token | `[0-9]{8,}:AA[A-Za-z0-9_-]{33}` | |
+| Discord Bot Token | `(?<![A-Za-z0-9_-])[MNO][A-Za-z0-9]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}` | |
+| Telegram Bot Token | `(?<![0-9])[0-9]{8,}:AA[A-Za-z0-9_-]{33}` | |
 
 ### AI Providers
 
@@ -84,7 +84,7 @@ Patterns used by `<skill-dir>/scripts/scan_secrets.py`, where `<skill-dir>` is t
 | OpenSSH Private Key | `-----BEGIN OPENSSH PRIVATE KEY-----` | |
 | Generic Private Key | `-----BEGIN PRIVATE KEY-----` | |
 | PGP Private Key | `-----BEGIN PGP PRIVATE KEY BLOCK-----` | |
-| JWT Token | `eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}` | eyJhbGci... |
+| JWT Token | `(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}` | eyJhbGci... |
 
 ### Generic / Heuristic
 

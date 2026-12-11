@@ -1,13 +1,20 @@
+import importlib.util
 import os
+import random
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from support import TestCase
 
 
 SCANNER = Path(__file__).resolve().parents[1] / "skills" / "secret-guard" / "scripts" / "scan_secrets.py"
+SPEC = importlib.util.spec_from_file_location("scan_secrets", SCANNER)
+assert SPEC is not None and SPEC.loader is not None
+scanner = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(scanner)
 # Test-only fake credential; it matches the "Password Assignment" pattern and nothing real.
 FAKE_SECRET_LINE = 'password = "test-only-fake-password"\n'
 
@@ -90,20 +97,64 @@ class ContentPatternTests(TestCase):
 
     def test_assignments_are_found_in_any_case_and_without_quotes(self) -> None:
         value = fake("", "Zq7x", 6)
+        b64_padded = fake("", "Zq7x", 3) + "ab=="
         for line in (f'OPENAI_API_KEY = "{value}"', f"export GOTIFY_TOKEN={value}",
-                     f"api_key: {value}", f"[settings]\napi_key = {value}", f'DB_PASSWORD="{value}"'):
+                     f"api_key: {value}", f"[settings]\napi_key = {value}", f'DB_PASSWORD="{value}"',
+                     f"API_KEY={b64_padded}"):
             with self.subTest(line=line):
                 self.assertRegex(self.labels(line + "\n"), r"\[(Secret|Password) Assignment\]")
 
     def test_provider_tokens_are_found(self) -> None:
-        for label, token in (
-            ("Notion Token", fake("ntn" + "_", "Ab3d", 12)),
-            ("Hugging Face Token", fake("hf" + "_", "Ab3d", 9)),
-            ("WakaTime API Key", "waka" + "_" + "0a1b2c3d-0a1b-4c5d-8e9f-0a1b2c3d4e5f"),
-            ("OpenAI API Key (service account)", fake("sk" + "-svcacct-", "Ab3d", 12)),
+        discord_24 = fake("M", "TIz", 7) + "Ab." + fake("", "GhI", 2) + "." + fake("", "Ab3", 9)
+        discord_26 = fake("M", "TIz", 8) + "A." + fake("", "GhI", 2) + "." + fake("", "Ab3", 12) + "xy"
+        discord_o = fake("O", "TIz", 7) + "Ab." + fake("", "GhI", 2) + "." + fake("", "Ab3", 9)
+        jwt = fake("eyJ", "Ab3d", 3) + "." + fake("", "Cd4e", 3) + "." + fake("", "Ef5g", 3)
+        telegram = fake("1234", "5", 5) + ":AA" + fake("", "Ab3", 11)
+        for label, line in (
+            ("Notion Token", f"value {fake('ntn' + '_', 'Ab3d', 12)}"),
+            ("Hugging Face Token", f"value {fake('hf' + '_', 'Ab3d', 9)}"),
+            ("WakaTime API Key", f"value {'waka' + '_' + '0a1b2c3d-0a1b-4c5d-8e9f-0a1b2c3d4e5f'}"),
+            ("OpenAI API Key (service account)", f"value {fake('sk' + '-svcacct-', 'Ab3d', 12)}"),
+            ("Discord Bot Token", f"token={discord_24}"),
+            ("Discord Bot Token", f'"{discord_26}"'),
+            ("Discord Bot Token", f"Bot {discord_o}"),
+            ("JWT Token", f"Bearer {jwt}"),
+            ("Telegram Bot Token", f"token={telegram}"),
+            ("Telegram Bot Token", f"https://api.telegram.org/bot{telegram}/getMe"),
         ):
-            with self.subTest(label=label):
-                self.assertIn(f"[{label}]", self.labels(f"value {token}\n"))
+            with self.subTest(label=label, line=line):
+                self.assertIn(f"[{label}]", self.labels(f"{line}\n"))
+
+    def test_content_patterns_finish_quickly_on_long_lines(self) -> None:
+        rng = random.Random(42)
+        alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+        max_len = 1_000_000
+        full_lines = {
+            "alnum": "".join(rng.choices(alnum, k=max_len)),
+            "hex": "".join(rng.choices("0123456789abcdef", k=max_len)),
+            "base64": "".join(rng.choices(alnum + "+/", k=max_len)),
+            "base64url": "".join(rng.choices(alnum + "-_", k=max_len)),
+            "dotted": ("a.b.c." * (max_len // 6 + 1))[:max_len],
+            "eyJ": ("eyJ" * (max_len // 3 + 1))[:max_len],
+            "digits": "".join(rng.choices("0123456789", k=max_len)),
+            "assignments": ("pwd=token=" * (max_len // 10 + 1))[:max_len],
+        }
+        # Pre-screen at 50k so a quadratic regression fails in seconds rather than timing out CI,
+        # then verify every pattern stays fast on a full 1,000,000-character line of each kind.
+        for length, limit in ((50_000, 0.5), (max_len, 5.0)):
+            for kind, full in full_lines.items():
+                line = full[:length]
+                for label, pat in scanner._COMPILED_CONTENT:
+                    start = time.perf_counter()
+                    for hits, _ in enumerate(pat.finditer(line), 1):
+                        if hits >= 5:
+                            break
+                    elapsed = time.perf_counter() - start
+                    self.assertLess(
+                        elapsed,
+                        limit,
+                        f"{label!r} took {elapsed:.2f}s on {length:,} chars of {kind}",
+                    )
 
     def test_output_survives_a_legacy_code_page(self) -> None:
         # Windows encodes piped output as cp1252, which has no ▸ or ✓.

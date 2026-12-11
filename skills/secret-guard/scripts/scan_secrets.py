@@ -69,7 +69,7 @@ SENSITIVE_FILES = [
 ASSIGNED_VALUE = (
     r"""["']?\s*[=:]\s*"""
     r"""(?:["'](?![$<{%])[^\s"']{8,}["']"""
-    r"""|(?![$<{%])(?=[\w\-./+=]*\d)(?=[\w\-./+=]*[A-Za-z])[\w\-./+=]{16,})"""
+    r"""|(?![$<{%])(?=[\w\-./+]*?\d)(?=[\w\-./+]*?[A-Za-z])(?:[\w\-./+]{16,}={0,2}|[\w\-./+]{15}=|[\w\-./+]{14}==))"""
 )
 # Tuned for high signal: require specific prefixes, formats, or entropy.
 
@@ -115,7 +115,7 @@ CONTENT_PATTERNS = [
     ("PGP Private Key", r"-----BEGIN PGP PRIVATE KEY BLOCK-----"),
     ("Generic Private Key", r"-----BEGIN PRIVATE KEY-----"),
     # JWT
-    ("JWT Token", r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
+    ("JWT Token", r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
     # Database connection strings
     ("Database URL", r"(?:postgres|mysql|mongodb|redis|amqp|mssql)://[^\s'\"]{10,}"),
     # Generic assignments
@@ -139,9 +139,9 @@ CONTENT_PATTERNS = [
     # Discord / Telegram
     (
         "Discord Bot Token",
-        r"[MN][A-Za-z0-9]{23,}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,}",
+        r"(?<![A-Za-z0-9_\-])[MNO][A-Za-z0-9]{23,27}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,}",
     ),
-    ("Telegram Bot Token", r"[0-9]{8,}:AA[A-Za-z0-9_\-]{33}"),
+    ("Telegram Bot Token", r"(?<![0-9])[0-9]{8,}:AA[A-Za-z0-9_\-]{33}"),
     # Azure (require storage context to avoid generic base64 false positives)
     (
         "Azure Storage Key",
