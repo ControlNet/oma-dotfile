@@ -24,7 +24,7 @@ from omadotfile.core.codec import TEXT
 from omadotfile.core.errors import Skip, skips, warns_on
 from omadotfile.core.files import Files
 from omadotfile.core.ini import set_section_keys
-from omadotfile.core.proc import CommandFailed, Runner
+from omadotfile.core.proc import SKIPPED, CommandFailed, Runner
 from omadotfile.inject import inject
 from omadotfile.step import found_any, step
 
@@ -75,10 +75,12 @@ def ensure_config(ctx: Context) -> None:
     if changed is None:
         return
     if not changed:
-        info(f"WakaTime config already matches the environment; skip: {path}")
+        if not ctx.files.dry_run or path not in ctx.files.changed:
+            info(f"WakaTime config already matches the environment; skip: {path}")
         return
-    # Name the keys only; their values may be secrets.
-    success(f"Configured WakaTime {', '.join(settings)}: {path}")
+    if not ctx.files.dry_run:
+        # Name the keys only; their values may be secrets.
+        success(f"Configured WakaTime {', '.join(settings)}: {path}")
 
 
 @inject
@@ -87,11 +89,14 @@ def update_config(files: Files, /, path: Path, settings: dict[str, str]) -> bool
     # A new file is owner-only. An existing one is made owner-only before the key is
     # written into it, or when an older run already put it there; without a key to
     # write, it keeps the mode the user chose.
-    if "api_key" in settings and path.exists():
-        path.chmod(0o600)
+    if not files.dry_run and "api_key" in settings and path.exists():
+        _ = files.chmod(path, 0o600)
     # No backup: only env-sourced values change, and a backup would keep the old key.
-    return files.update(path, TEXT, partial(render_config, settings=settings),
-                            backup=False, mode=0o600)
+    changed = files.update(path, TEXT, partial(render_config, settings=settings),
+                           backup=False, mode=0o600)
+    if files.dry_run and not changed and "api_key" in settings and path.exists():
+        _ = files.chmod(path, 0o600)
+    return changed
 
 
 class PluginCli(ABC):
@@ -109,11 +114,14 @@ class PluginCli(ABC):
     after_install: str  # what the user does next
 
     def __init__(self, runner: Runner, config_dir: Path):
+        self.config_dir = config_dir
         self.cli = runner.pinned({self.dir_env: str(config_dir)})
 
     @skips
     def listing(self, command: list[str]) -> object:
         """A listing's JSON document; None (warned) when the CLI fails."""
+        if self.cli.dry_run and not self.config_dir.exists():
+            return None
         return self.cli.json(command)
 
     @abstractmethod
@@ -125,7 +133,7 @@ class PluginCli(ABC):
         ...
 
     @abstractmethod
-    def install(self) -> None: ...
+    def install(self) -> bool: ...
 
 
 class CodexPlugins(PluginCli):
@@ -160,7 +168,8 @@ class CodexPlugins(PluginCli):
                 return
             raise Skip(f"Codex marketplace '{WAKATIME_MARKETPLACE}' uses another source; skip WakaTime plugin")
         try:
-            self.cli.run(["codex", "plugin", "marketplace", "add", CODEX_WAKATIME_MARKETPLACE_GIT_URL, "--json"])
+            _ = self.cli.mutate(["codex", "plugin", "marketplace", "add",
+                                 CODEX_WAKATIME_MARKETPLACE_GIT_URL, "--json"])
         except CommandFailed as exc:
             # Codex also keeps marketplace state under .tmp/marketplaces, so a stale
             # root fails the add without showing up in the marketplace listing.
@@ -168,9 +177,13 @@ class CodexPlugins(PluginCli):
             raise Skip(f"Stale marketplace state? Try: codex plugin marketplace remove {WAKATIME_MARKETPLACE}") \
                 from exc
 
-    def install(self) -> None:
-        if not isinstance(self.cli.json(["codex", "plugin", "add", self.plugin_id, "--json"]), dict):
+    def install(self) -> bool:
+        result = self.cli.mutate_json(["codex", "plugin", "add", self.plugin_id, "--json"])
+        if result is SKIPPED:
+            return False
+        if not isinstance(result, dict):
             raise Skip(f"Failed to install {self.plugin_id}")
+        return True
 
 
 class ClaudePlugins(PluginCli):
@@ -206,14 +219,17 @@ class ClaudePlugins(PluginCli):
             raise Skip(f"Claude Code marketplace '{WAKATIME_MARKETPLACE}' uses another source; "
                        "skip WakaTime plugin")
         # This subcommand has no JSON output, so only its exit code is checked.
-        self.cli.run(["claude", "plugin", "marketplace", "add", CLAUDE_WAKATIME_MARKETPLACE_GIT_URL])
+        _ = self.cli.mutate(["claude", "plugin", "marketplace", "add", CLAUDE_WAKATIME_MARKETPLACE_GIT_URL])
 
-    def install(self) -> None:
+    def install(self) -> bool:
         # No -y: a marketplace that starts declaring an install command should stop
         # the installer instead of running that command unattended.
-        document = self.cli.json(["claude", "plugin", "install", self.plugin_id, "--json"])
+        document = self.cli.mutate_json(["claude", "plugin", "install", self.plugin_id, "--json"])
+        if document is SKIPPED:
+            return False
         if not isinstance(document, dict) or document.get("outcome") != "ok":
             raise Skip(f"Failed to install {self.plugin_id}")
+        return True
 
 
 @skips
@@ -228,7 +244,12 @@ def ensure_plugin(plugins: PluginCli) -> bool:
         info(f"{plugins.label} WakaTime plugin already installed; skip")
         return True
     plugins.ensure_marketplace()
-    plugins.install()
+    if not plugins.install():
+        plugins.cli.note_unchecked(
+            f"{plugins.label} WakaTime plugin",
+            f"depends on running the {plugins.executable} plugin CLI",
+        )
+        return False
     success(f"Installed {plugins.label} plugin: {plugins.plugin_id}")
     info(plugins.after_install)
     return True
@@ -239,7 +260,7 @@ def ensure_plugins(ctx: Context) -> None:
     # Both directories are created first so neither CLI is handed a missing one.
     for key in ("codex", "claude"):
         if key in ctx.found:
-            ctx.dirs[key].mkdir(parents=True, exist_ok=True)
+            ctx.files.mkdir(ctx.dirs[key])
     # Only the agents installed for: a Codex-less machine gets no "codex not found" warning.
     plugins = {"codex": CodexPlugins, "claude": ClaudePlugins}
     installed = [ensure_plugin(make(ctx.runner, ctx.dirs[key])) for key, make in plugins.items()

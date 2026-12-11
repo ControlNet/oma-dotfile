@@ -324,7 +324,8 @@ def ensure_config(ctx: Context, codex_dir: Path) -> None:
     if not changed:
         info("Codex config already configured; skip")
         return
-    success(f"Configured Codex config: {config_path}")
+    if not ctx.files.dry_run:
+        success(f"Configured Codex config: {config_path}")
 
 
 @inject

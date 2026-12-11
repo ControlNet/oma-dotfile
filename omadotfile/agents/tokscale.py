@@ -48,6 +48,8 @@ def install_model_aliases(files: Files, options: Options, repo: Path, /, config_
     if not files.update(dst, JSON, partial(with_aliases, aliases)):
         info("Tokscale model aliases already configured; skip")
         return
+    if files.dry_run:
+        return
     if existed:
         info(f"Updated {dst}; preserved unrelated settings (backup enabled: {options.backup})")
     success(f"Configured Tokscale model aliases: {dst}")

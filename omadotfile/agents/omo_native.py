@@ -17,7 +17,7 @@ from omadotfile.core.codec import JSONC, JsonObject
 from omadotfile.core.errors import Skip, skips, warns_on
 from omadotfile.core.files import Files
 from omadotfile.core.jsonc import read_jsonc_object
-from omadotfile.core.proc import Runner
+from omadotfile.core.proc import SKIPPED, Runner
 from omadotfile.inject import files_of, inject, repo_of, uses
 from omadotfile.step import requires
 
@@ -74,7 +74,7 @@ def install_models(ctx: Context, agent_dir: Path) -> None:
     if not codex_base_url:
         warn("CODEX_BASE_URL is not set; skipping OMO Native models.json, so codex/ models stay unavailable")
         return
-    if update_models(ctx, agent_dir / "models.json", codex_base_url):
+    if update_models(ctx, agent_dir / "models.json", codex_base_url) and not ctx.files.dry_run:
         item("models.json (codex gateway provider, render CODEX_BASE_URL)")
 
 
@@ -99,7 +99,7 @@ def ensure_settings(ctx: Context, agent_dir: Path) -> None:
         warn(f"{agent_dir / 'settings.jsonc'} takes precedence over settings.json; "
              'add "rules" to its disabledBuiltinExtensions by hand')
         return
-    if update_settings(ctx, agent_dir / "settings.json"):
+    if update_settings(ctx, agent_dir / "settings.json") and not ctx.files.dry_run:
         item("settings.json (disable builtin rules extension)")
 
 
@@ -211,8 +211,11 @@ def ensure_herdr_dag(runner: Runner, /, agent_dir: Path, work_dir: Path) -> None
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     cli = runner.pinned({"OMO_CODING_AGENT_DIR": str(agent_dir)})
-    packed = cli.json(
+    packed = cli.mutate_json(
         ["npm", "pack", f"omo-herdr-dag@{OMO_HERDR_DAG_VERSION}", "--pack-destination", str(work_dir), "--json"])
+    if packed is SKIPPED:
+        cli.note_unchecked("omo-herdr-dag", "requires running npm pack and its upstream installer")
+        return
     package = extract_npm_package(tarball_from_pack(packed, work_dir), work_dir / "extract")
     match herdr_dag_install_state(package / "dist", agent_dir):
         case InstallState.CURRENT:
@@ -221,8 +224,11 @@ def ensure_herdr_dag(runner: Runner, /, agent_dir: Path, work_dir: Path) -> None
             raise Skip(f"{agent_dir / 'extensions' / 'omo-herdr-dag.js'} or herdr-dag/integration was not "
                        f"written by omo-herdr-dag; leaving {HERDR_DAG_LABEL} uninstalled")
         case InstallState.MISSING | InstallState.STALE:
-            item(f"{HERDR_DAG_LABEL} (Herdr DAG side pane; /reload running sessions)")
-            cli.run(["node", str(package / "bin" / "omo-herdr-dag.mjs"), "install", "--agent-dir", str(agent_dir)])
+            if not cli.dry_run:
+                item(f"{HERDR_DAG_LABEL} (Herdr DAG side pane; /reload running sessions)")
+            if cli.mutate(["node", str(package / "bin" / "omo-herdr-dag.mjs"), "install",
+                           "--agent-dir", str(agent_dir)]) is SKIPPED:
+                cli.note_unchecked("omo-herdr-dag", "requires running the omo-herdr-dag installer")
 
 
 class OmoNative(Agent, key="omo", label="OMO Native", executable="omo"):

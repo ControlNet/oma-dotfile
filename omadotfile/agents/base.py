@@ -52,7 +52,7 @@ class Component(ABC):
     def run(self, ctx: Context) -> None:
         target = self.target_dir(ctx)
         if self.creates_dir:
-            target.mkdir(parents=True, exist_ok=True)
+            ctx.files.mkdir(target)
         for spec in self.files:
             self.install_file(ctx, spec, target)
         self.configure(ctx, target)

@@ -13,7 +13,7 @@ from functools import partial
 import json
 from pathlib import Path
 import re
-import shutil
+from typing import Literal
 
 from omadotfile.console import item, warn
 from omadotfile.constants import (
@@ -32,7 +32,7 @@ from omadotfile.context import Context, RepoRef
 from omadotfile.core.codec import JSON, JsonObject
 from omadotfile.core.errors import skips, warns_on
 from omadotfile.core.files import Files
-from omadotfile.core.proc import CommandFailed, Runner
+from omadotfile.core.proc import SKIPPED, CommandFailed, DryRun, Runner
 from omadotfile.inject import env_of, home_of, inject, uses
 from omadotfile.migration import migration
 from omadotfile.step import found_any, requires, step
@@ -210,7 +210,8 @@ def legacy_copy_names(installed: set[str]) -> list[str]:
 
 @migration(since="2026-11", reason="per-agent skill copies from before ~/.agents/skills",
            remove_by="2027-11")
-def remove_legacy_skill_copies(skill_dirs: list[Path], installed: set[str], shared: Path) -> None:
+@inject
+def remove_legacy_skill_copies(files: Files, /, skill_dirs: list[Path], installed: set[str], shared: Path) -> None:
     """Remove per-agent copies of skills that are now installed in `shared` (~/.agents/skills).
 
     Agents read both places, so a leftover copy would load twice. Only names that were
@@ -220,13 +221,8 @@ def remove_legacy_skill_copies(skill_dirs: list[Path], installed: set[str], shar
     shared = shared.resolve()
     agent_dirs = [skill_dir for skill_dir in skill_dirs if skill_dir.resolve() != shared]
     for path in (skill_dir / name for skill_dir in agent_dirs for name in legacy_copy_names(installed)):
-        if path.is_symlink() or path.is_file():
-            path.unlink()
-        elif path.is_dir():
-            shutil.rmtree(path)
-        else:
-            continue
-        item(f"removed old copy {path}")
+        if files.remove(path) and not files.dry_run:
+            item(f"removed old copy {path}")
 
 
 @dataclass(frozen=True)
@@ -258,14 +254,20 @@ def incomplete(source: str, names: tuple[str, ...], done: frozenset[str]) -> str
 @skips
 def uninstall(cli: Runner, names: list[str]) -> None:
     """Uninstall skills from ~/.agents/skills; a failure is warned about and the install goes on."""
-    cli.run(["npx", "-y", f"skills@{SKILLS_CLI_VERSION}", "remove", *names, "-g", "-y"])
+    if cli.mutate(["npx", "-y", f"skills@{SKILLS_CLI_VERSION}", "remove", *names, "-g", "-y"]) is SKIPPED:
+        cli.note_unchecked("shared skills", "depends on running npx skills")
+        return
     item(f"uninstalled {', '.join(names)} (no longer installed by this repo)")
 
 
 @skips
-def add_skills(cli: Runner, source: str, names: tuple[str, ...], agents: tuple[str, ...]) -> frozenset[str]:
+def add_skills(cli: Runner, source: str, names: tuple[str, ...],
+               agents: tuple[str, ...]) -> frozenset[str] | Literal[DryRun.SKIPPED]:
     """Run the skills CLI once; the names it installed. A failed run is warned about (None)."""
-    return frozenset(installed_skill_names(cli.json(add_command(source, names, agents))))
+    result = cli.mutate_json(add_command(source, names, agents))
+    if result is SKIPPED:
+        return SKIPPED
+    return frozenset(installed_skill_names(result))
 
 
 def plugin_ids(document: object) -> set[str]:
@@ -297,9 +299,13 @@ def disable_synced_plugin(ctx: Context, cli: Runner, claude_dir: Path, plugin_id
     """
     if disabled_in(claude_dir / "settings.json", plugin_id):
         return
+    if cli.dry_run and not claude_dir.exists():
+        return
     if plugin_id not in plugin_ids(cli.json(["claude", "plugin", "list", "--json"])):
         return
-    cli.run(["claude", "plugin", "disable", plugin_id])
+    if cli.mutate(["claude", "plugin", "disable", plugin_id]) is SKIPPED:
+        cli.note_unchecked("shared skills", f"depends on running claude plugin disable {plugin_id}")
+        return
     item(f"disabled {plugin_id} (synced from claude.ai; {source} is linked from ~/.agents/skills)")
 
 
@@ -342,8 +348,10 @@ def ensure_skills(ctx: Context, legacy_skill_dirs: list[Path], claude_dir: Path 
     recorded = read_commits(ctx)
     claude_skills_dir = claude_dir / "skills" if claude_dir is not None else None
     unchanged: list[frozenset[str]] = []  # the skills of each source left as it was
+    planned_add = False
 
     def install_or_reuse(install: Install) -> InstallResult:
+        nonlocal planned_add
         source, names, agents = install
         key = install_key(*install)
         commit = commits.get(source)
@@ -353,6 +361,10 @@ def ensure_skills(ctx: Context, legacy_skill_dirs: list[Path], claude_dir: Path 
                 unchanged.append(frozenset(current))
                 return InstallResult(key, frozenset(current), commit)
         done = add_skills(cli, source, names, agents)
+        if done is SKIPPED:
+            planned_add = True
+            cli.note_unchecked("shared skills", "depends on running npx skills")
+            return InstallResult(key, frozenset(), recorded.get(key))
         if done is None:
             # A failed run (offline, say) changed nothing, so the last record still holds.
             warn(str(incomplete(source, names, frozenset())))
@@ -368,10 +380,11 @@ def ensure_skills(ctx: Context, legacy_skill_dirs: list[Path], claude_dir: Path 
     results = [install_or_reuse(install) for install in installs]
     if unchanged:
         item(unchanged_summary(unchanged))
-    write_commits(ctx, recorded_commits(results))
+    if not planned_add:
+        write_commits(ctx, recorded_commits(results))
     if claude_dir is not None:
         disable_synced_duplicates(ctx, cli, claude_dir, zip(installs, results))
-    remove_legacy_skill_copies(legacy_skill_dirs, set[str]().union(*(result.done for result in results)),
+    remove_legacy_skill_copies(ctx, legacy_skill_dirs, set[str]().union(*(result.done for result in results)),
                                ctx.shared_skills_dir)
 
 
