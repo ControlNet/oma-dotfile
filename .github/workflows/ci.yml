@@ -160,7 +160,7 @@ jobs:
           gh release download --repo herdrdev/herdr --pattern "$asset" --dir "$RUNNER_TEMP/herdr"
           cd "$RUNNER_TEMP/herdr"
           if [ "$RUNNER_OS" = Windows ]; then
-            unzip -q "$asset"
+            python -m zipfile -e "$asset" .  # not unzip: some Windows runner images have none
             dirname "$(cygpath -w "$(find "$PWD" -name herdr.exe | head -1)")" >> "$GITHUB_PATH"
           else
             mv "$asset" herdr && chmod +x herdr
