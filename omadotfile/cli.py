@@ -16,7 +16,8 @@ from omadotfile.agents.omo_native import OmoNative
 from omadotfile.agents.omp import Omp
 from omadotfile.agents.opencode import OpenCode
 from omadotfile.agents.tokscale import Tokscale
-from omadotfile.console import BANNER, Console, HomeAsTilde, current_console, error, info, line, step, success, use_console, warn
+from omadotfile.console import (BANNER, Console, HomeAsTilde, WarningsOnly, current_console, error, info,
+                                item, line, step, success, use_console, warn)
 from omadotfile.constants import GATEWAY_ENV_VARS, REQUIRED_ENV_VARS, REQUIRED_REPO_FILES
 from omadotfile.context import Context, Options, RepoRef
 from omadotfile.features.skills import install_shared_skills
@@ -57,6 +58,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                         help="Use native OpenAI OAuth routing; log in separately in each agent.")
     parser.add_argument("--all", dest="install_all", action="store_true",
                         help="Install every target even if its agent is not detected.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true",
+                      help="Show what would change without modifying any files or global config.")
+    mode.add_argument("--check", action="store_true",
+                      help="List paths that differ without diffs; exit 1 if anything would change.")
     return parser.parse_args(argv)
 
 
@@ -107,6 +113,11 @@ def done_notes(ctx: Context) -> list[str]:
     return notes
 
 
+def mode_hint(oauth: bool) -> str:
+    other = "without --oauth" if oauth else "with --oauth"
+    return f"Note: results depend on --oauth; if installed {other}, rerun {other}."
+
+
 def report_done(ctx: Context) -> None:
     line()
     success("Installation complete!")
@@ -114,12 +125,51 @@ def report_done(ctx: Context) -> None:
         info(note)
 
 
+def report_dry_run(ctx: Context) -> None:
+    line()
+    diffs = len(ctx.files.changes) + len(ctx.runner.changes)
+    unchecked = ctx.runner.unchecked
+    if diffs:
+        info(f"Dry run complete: {diffs} change{'s' * (diffs != 1)} would be made; nothing was modified.")
+        info(mode_hint(ctx.options.oauth))
+    elif unchecked:
+        info("Dry run complete: checked files match, but some steps were not checked; nothing was modified.")
+    else:
+        success("Dry run complete: everything is in sync; nothing was modified.")
+    if unchecked:
+        info("Not checked:")
+        for what, reason in unchecked:
+            item(f"{what} ({reason})")
+
+
+def report_check(ctx: Context) -> bool:
+    """List differing paths and unchecked steps for --check; return whether anything differs."""
+    diffs = list(dict.fromkeys([*(str(change.path) for change in ctx.files.changes), *ctx.runner.changes]))
+    unchecked = ctx.runner.unchecked
+    if diffs:
+        info("Differences found:")
+        for entry in diffs:
+            item(entry)
+        info(mode_hint(ctx.options.oauth))
+    if unchecked:
+        heading = "Not checked:" if diffs else "Checked files match, but some steps were not checked:"
+        info(heading)
+        for what, reason in unchecked:
+            item(f"{what} ({reason})")
+    if not diffs and not unchecked:
+        success("Everything is in sync.")
+    return bool(diffs)
+
+
 def run_steps(ctx: Context) -> None:
     total = len(STEPS)
     for number, current in enumerate(STEPS, start=1):
         enabled = current.enabled(ctx)
-        if step(f"{number}/{total}", current.title(ctx), enabled,
-                "" if enabled else current.skip_reason(ctx)):
+        if ctx.options.check:
+            if enabled:
+                current.run(ctx)
+        elif step(f"{number}/{total}", current.title(ctx), enabled,
+                  "" if enabled else current.skip_reason(ctx)):
             current.run(ctx)
 
 
@@ -141,15 +191,19 @@ def install(args: argparse.Namespace, repo: Path | None, env: Mapping[str, str] 
             home: Path) -> Context:
     env = dict(os.environ if env is None else env)
     repo = Path(__file__).resolve().parent.parent if repo is None else repo
-    options = Options.from_env(env, oauth=args.oauth, install_all=args.install_all)
+    options = Options.from_env(env, oauth=args.oauth, install_all=args.install_all,
+                               dry_run=args.dry_run, check=args.check)
 
-    line(BANNER)
-    warn_missing_required_env_vars(env, oauth=options.oauth)
+    if not options.check:
+        line(BANNER)
+        if options.dry_run:
+            info("Dry run: no files or settings will be changed.")
+        warn_missing_required_env_vars(env, oauth=options.oauth)
     found = detect_agents(env, home, sys.platform, force=options.install_all)
-    report_agents(found, forced=options.install_all)
-
-    if not repo.resolve().is_relative_to(Path(gettempdir()).resolve()):
-        info(f"Using repository: {repo}")  # not pull.py's temporary clone, whose path says nothing
+    if not options.check:
+        report_agents(found, forced=options.install_all)
+        if not repo.resolve().is_relative_to(Path(gettempdir()).resolve()):
+            info(f"Using repository: {repo}")  # not pull.py's temporary clone, whose path says nothing
     for name in REQUIRED_REPO_FILES:
         if not (repo / name).is_file():
             error(f"Required repository file is missing: {name}")
@@ -167,6 +221,16 @@ def install(args: argparse.Namespace, repo: Path | None, env: Mapping[str, str] 
             found=found,
             dirs={key: agent.config_dir(env, home, sys.platform) for key, agent in AGENTS.items()},
         )
-        run_steps(ctx)
-    report_done(ctx)
+        if options.check:
+            with use_console(WarningsOnly(current_console())):
+                run_steps(ctx)
+        else:
+            run_steps(ctx)
+    if options.check:
+        if report_check(ctx):
+            sys.exit(1)
+    elif options.dry_run:
+        report_dry_run(ctx)
+    else:
+        report_done(ctx)
     return ctx

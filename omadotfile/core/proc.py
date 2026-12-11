@@ -2,18 +2,29 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from enum import Enum
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+from typing import Final, Literal
 
+from omadotfile.console import item
 from omadotfile.core.errors import Skip
 
 # Interactive shells add these; `curl ... | python3 -` often does not.
 EXTRA_BIN_DIRS = (".opencode/bin", ".bun/bin", ".local/bin", ".npm-global/bin")
 COMMAND_TIMEOUT = 300
+
+
+class DryRun(Enum):
+    SKIPPED = "skipped"
+
+
+# Returned by Runner.mutate / Runner.mutate_json when dry_run gates a command.
+SKIPPED: Final = DryRun.SKIPPED
 
 
 def extra_bin_search_path(home: Path) -> str:
@@ -64,10 +75,20 @@ class Runner:
     env: Mapping[str, str]
     home: Path
     pin: Mapping[str, str] = field(default_factory=dict[str, str])
+    dry_run: bool = False
+    announce: bool = False  # print "would run: <command>" when dry_run gates a mutating command
+    planned: list[list[str]] = field(default_factory=list[list[str]])
+    changes: list[str] = field(default_factory=list[str])  # non-file changes (e.g. git config)
+    unchecked: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
 
     def pinned(self, pin: Mapping[str, str]) -> "Runner":
         """This runner with `pin` added to what it already pins."""
         return replace(self, pin={**self.pin, **pin})
+
+    def note_unchecked(self, what: str, reason: str) -> None:
+        """Record a step whose result depends on a gated installing command (once per `what`)."""
+        if not any(existing == what for existing, _ in self.unchecked):
+            self.unchecked.append((what, reason))
 
     def which(self, name: str | None) -> Path | None:
         """Where a CLI is: PATH, then per-user bin dirs (see find_executable)."""
@@ -113,3 +134,21 @@ class Runner:
             return json.loads(result.stdout)
         except json.JSONDecodeError as exc:
             raise CommandFailed(f"Failed to parse JSON output of {' '.join(command)}") from exc
+
+    def mutate(self, command: list[str]) -> subprocess.CompletedProcess[str] | Literal[DryRun.SKIPPED]:
+        """Run a command that installs or modifies state; in dry-run, record it and return SKIPPED."""
+        if self.dry_run:
+            self.planned.append(list(command))
+            if self.announce:
+                item(f"would run: {' '.join(command)}")
+            return SKIPPED
+        return self.run(command)
+
+    def mutate_json(self, command: list[str]) -> object:
+        """Run a mutating command that prints JSON; in dry-run, record it and return SKIPPED."""
+        if self.dry_run:
+            self.planned.append(list(command))
+            if self.announce:
+                item(f"would run: {' '.join(command)}")
+            return SKIPPED
+        return self.json(command)

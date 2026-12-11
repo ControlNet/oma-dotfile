@@ -128,6 +128,6 @@ class Antigravity(Agent, key="agy", label="Antigravity CLI", executable="agy"):
     def run(self, ctx: Context) -> None:
         target = self.target_dir(ctx)
         staged = stage_plugin(ctx, ctx.repo)
-        if staged is not None and ctx.files.replace_tree(staged, target):
+        if staged is not None and ctx.files.replace_tree(staged, target) and not ctx.files.dry_run:
             hook = ", Gotify Stop hook" if (staged / "hooks.json").is_file() else ""
             success(f"Installed Antigravity CLI plugin: {target} ({AGY_PLUGIN_RULES}{hook})")

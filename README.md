@@ -20,6 +20,19 @@ curl -fsSL https://raw.githubusercontent.com/ControlNet/oma-dotfile/master/pull.
   checkout instead: `python3 pull.py --repo .` or `python3 -m omadotfile` (from the repo root).
 - Changed config files are backed up as `*.bak-<timestamp>`, one backup per file
   (`MAX_BACKUPS=<n>` keeps more); `NO_BACKUP=1` skips this.
+- `--dry-run` previews what an install would change (paths and unified diffs for text files;
+  path only for files written with an explicit mode such as `~/.wakatime.cfg`; `would run:` for
+  installing commands) without modifying files or global git config. Because nothing is written,
+  later steps see the files already on disk (for example, `codex plugin list` reads the existing
+  `~/.codex`, Claude Code merges the existing `~/.claude/settings.json` without WakaTime's
+  plugin update, and shared skills see the current lock and skill dirs), so the preview can
+  differ from a real run.
+- `--check` runs the same comparison, prints only the paths that differ (no diffs), lists any
+  steps that could not be checked because they depend on an installing command, and exits `1` if
+  anything would change or `0` if not (`python3 -m omadotfile --check` or
+  `curl -fsSL https://raw.githubusercontent.com/ControlNet/oma-dotfile/master/pull.py | python3 - --check`).
+  Pass the same mode used to install: an install made with `--oauth` must be checked with
+  `--oauth`, or every routed file shows as different. `--dry-run` and `--check` cannot be combined.
 
 ## OpenAI OAuth
 

@@ -109,7 +109,8 @@ class TestCase(unittest.TestCase):
 
 
 def make_context(home: Path, *, repo: Path = ROOT, work: Path | None = None, oauth: bool = False,
-                 backup: bool = True, max_backups: int = 1, env: Mapping[str, str] | None = None,
+                 backup: bool = True, max_backups: int = 1, dry_run: bool = False, check: bool = False,
+                 env: Mapping[str, str] | None = None,
                  found: Iterable[str] = (), dirs: Mapping[str, Path] | None = None,
                  stamp: str = STAMP, source: RepoRef = RepoRef(), platform: str = sys.platform,
                  python: str = sys.executable) -> Context:
@@ -125,7 +126,7 @@ def make_context(home: Path, *, repo: Path = ROOT, work: Path | None = None, oau
     return Context(
         repo=repo,
         work=work if work is not None else home / ".work",
-        options=Options(oauth=oauth, backup=backup, max_backups=max_backups),
+        options=Options(oauth=oauth, backup=backup, max_backups=max_backups, dry_run=dry_run, check=check),
         env=env,
         home=home,
         python=python,

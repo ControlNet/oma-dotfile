@@ -91,8 +91,8 @@ def fail(message: str) -> None:
     print(f"::error::{message}", flush=True)
 
 
-def install(*args: str) -> str:
-    """Run the bootstrap from stdin; return its output with colours removed."""
+def run_pull(*args: str) -> tuple[int, str]:
+    """Run pull.py from stdin; return (exit code, output with colours removed)."""
     source = [] if options.clone else ["--repo", str(ROOT)]
     shown = [*([] if options.agents else ["--all"]), *args]
     print(f"::group::pull.py {' '.join(shown)}", flush=True)
@@ -101,9 +101,15 @@ def install(*args: str) -> str:
     output = ANSI.sub("", (result.stdout + result.stderr).decode("utf-8", errors="replace"))
     print(output, flush=True)
     print("::endgroup::", flush=True)
+    return result.returncode, output
+
+
+def install(*args: str) -> str:
+    """Run the bootstrap from stdin; return its output with colours removed."""
+    returncode, output = run_pull(*args)
     label = f"pull.py {' '.join(args) or '(gateway)'}"
-    if result.returncode != 0:
-        fail(f"{label} exited with {result.returncode}")
+    if returncode != 0:
+        fail(f"{label} exited with {returncode}")
     if "Traceback" in output:
         fail(f"{label} printed a traceback")
     for line in output.splitlines():
@@ -522,6 +528,53 @@ def check_agy_hook() -> None:
         gotify.server_close()
 
 
+def check_dry_run_and_check(gateway: Mapping[str, str]) -> None:
+    """--check exits 0 after install, exits 1 and names a hand-edited file, and --dry-run changes nothing."""
+    code, output = run_pull("--check")
+    if code != 0:
+        fail(f"pull.py --check exited with {code} after gateway install")
+    if "Traceback" in output:
+        fail("pull.py --check printed a traceback")
+    if options.agents and "Everything is in sync." in output:
+        fail("pull.py --check claimed everything is in sync when omo-herdr-dag was not checked")
+    compare(gateway, snapshot(), "--check after gateway install")
+
+    for args, label in ((("--dry-run",), "--dry-run after gateway install"),
+                        (("--oauth", "--dry-run"), "--oauth --dry-run on a gateway install")):
+        code, output = run_pull(*args)
+        if code != 0:
+            fail(f"pull.py {' '.join(args)} exited with {code}")
+        if "Traceback" in output:
+            fail(f"pull.py {' '.join(args)} printed a traceback")
+        compare(gateway, snapshot(), label)
+
+    rules = config_dir("agy") / AGY_PLUGIN / "rules" / "AGENTS.md"
+    if not rules.is_file():
+        fail(f"missing {rules} before hand-edit check")
+        return
+    original = rules.read_bytes()
+    marker = "# ci hand edit for --check"
+    try:
+        _ = rules.write_bytes(original + f"\n{marker}\n".encode("utf-8"))
+        edited = snapshot()
+        code, output = run_pull("--check")
+        if code != 1:
+            fail(f"pull.py --check exited with {code} after a hand edit (expected 1)")
+        if "plugins/oma-dotfile/rules/AGENTS.md" not in output.replace("\\", "/"):
+            fail("pull.py --check did not name the hand-edited rules/AGENTS.md")
+        compare(edited, snapshot(), "--check after a hand edit")
+
+        code, output = run_pull("--dry-run")
+        if code != 0:
+            fail(f"pull.py --dry-run exited with {code} after a hand edit")
+        if f"-{marker}" not in output:
+            fail("pull.py --dry-run did not show the hand edit in its diff")
+        compare(edited, snapshot(), "--dry-run after a hand edit")
+    finally:
+        _ = rules.write_bytes(original)
+    compare(gateway, snapshot(), "restoring after --check hand edit")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--agents", action="store_true", help="every agent CLI is installed on this machine")
@@ -553,6 +606,7 @@ def main() -> int:
 
     install()
     compare(gateway, snapshot(), "switching back from --oauth")
+    check_dry_run_and_check(gateway)
 
     # Last: the CLIs and hooks write their own state into the dirs the snapshots cover.
     if options.agents:

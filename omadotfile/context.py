@@ -33,15 +33,25 @@ class Options:
     install_all: bool = False  # --all or INSTALL_ALL=1: install without detecting agents
     backup: bool = True  # NO_BACKUP=1 turns backups of changed config files off
     max_backups: int = 1  # MAX_BACKUPS: backups kept per file
+    dry_run: bool = False  # --dry-run: preview changes without touching disk or global config
+    check: bool = False  # --check: list differing paths without diffs and exit 1 on differences
+
+    @property
+    def read_only(self) -> bool:
+        """Whether this run must leave disk and global config untouched."""
+        return self.dry_run or self.check
 
     @classmethod
     def from_env(cls, env: Mapping[str, str], *, oauth: bool = False,
-                 install_all: bool = False) -> "Options":
+                 install_all: bool = False, dry_run: bool = False,
+                 check: bool = False) -> "Options":
         return cls(
             oauth=oauth,
             install_all=install_all or env.get("INSTALL_ALL", "0") == "1",
             backup=env.get("NO_BACKUP", "0") != "1",
             max_backups=backup_count(env.get("MAX_BACKUPS", "")),
+            dry_run=dry_run,
+            check=check,
         )
 
 
@@ -91,11 +101,22 @@ class Context:
 
     @cached_property
     def files(self) -> Files:
-        return Files(self.stamp, backup=self.options.backup, keep=self.options.max_backups)
+        return Files(
+            self.stamp,
+            backup=self.options.backup,
+            keep=self.options.max_backups,
+            dry_run=self.options.read_only,
+            show_diffs=self.options.dry_run and not self.options.check,
+        )
 
     @cached_property
     def runner(self) -> Runner:
-        return Runner(self.env, self.home)
+        return Runner(
+            self.env,
+            self.home,
+            dry_run=self.options.read_only,
+            announce=self.options.dry_run and not self.options.check,
+        )
 
     @property
     def shared_skills_dir(self) -> Path:

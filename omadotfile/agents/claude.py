@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from pathlib import Path
 import shutil
-import stat
 
 from omadotfile.agents.base import Agent
 from omadotfile.console import item, success, warn
@@ -12,7 +11,7 @@ from omadotfile.context import Context, expand_home
 from omadotfile.core.codec import JSON, JsonObject
 from omadotfile.core.errors import warns_on
 from omadotfile.core.files import IGNORED_NAMES, Files
-from omadotfile.core.proc import CommandFailed, Runner
+from omadotfile.core.proc import SKIPPED, CommandFailed, Runner
 from omadotfile.inject import home_of, inject, python_of, runner_of, uses, work_of
 
 
@@ -41,7 +40,7 @@ def install_plugin(ctx: Context, src_dir: Path, dst_dir: Path) -> None:
     staged = stage_plugin(ctx, src_dir)
     if staged is None:
         return
-    if ctx.files.replace_tree(staged, dst_dir):
+    if ctx.files.replace_tree(staged, dst_dir) and not ctx.files.dry_run:
         success(f"Installed Claude Code plugin: {dst_dir}")
 
 
@@ -71,7 +70,7 @@ def without_attribution(settings: JsonObject) -> JsonObject:
 
 def ensure_attribution(ctx: Context, claude_dir: Path) -> None:
     """Turn off the attribution Claude Code adds to commits and PRs; keep other settings."""
-    if update_settings(ctx, claude_dir / "settings.json"):
+    if update_settings(ctx, claude_dir / "settings.json") and not ctx.files.dry_run:
         item("settings.json (no commit or PR attribution)")
 
 
@@ -95,7 +94,9 @@ def global_hooks_dir(runner: Runner, home: Path, /) -> Path | None:
             return None
         return hooks_dir
     hooks_dir = home / ".config" / "git" / "hooks"
-    _ = runner.run(["git", "config", "--global", "core.hooksPath", str(hooks_dir)])
+    if runner.mutate(["git", "config", "--global", "core.hooksPath", str(hooks_dir)]) is SKIPPED:
+        runner.changes.append(f"git config --global core.hooksPath (would set to {hooks_dir})")
+        return hooks_dir
     item(f"git core.hooksPath set to {hooks_dir}")
     warn("         Hooks in each repo's .git/hooks no longer run; with git-lfs, "
          "run `git lfs install` to put its hooks there too")
@@ -143,11 +144,11 @@ def ensure_commit_msg_hook(ctx: Context) -> None:
         return
     script = hooks_dir / src.name
     dst = hooks_dir / "commit-msg"
-    if ctx.files.copy(src, script):
+    if ctx.files.copy(src, script) and not ctx.files.dry_run:
         item(f"{script} (drops Claude attribution lines)")
-    if ctx.files.write_text(dst, commit_msg_wrapper(ctx.python, script)):
+    if ctx.files.write_text(dst, commit_msg_wrapper(ctx.python, script)) and not ctx.files.dry_run:
         item(f"{dst} (runs {src.name} with {ctx.python})")
-    dst.chmod(dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    _ = ctx.files.make_executable(dst)
 
 
 class Claude(Agent, key="claude", label="Claude Code", executable="claude"):

@@ -111,6 +111,17 @@ class HomeAsTilde:
         self.inner.emit(level, text if self.pattern is None else self.pattern.sub("~", text))
 
 
+class WarningsOnly:
+    """A Console that forwards only warnings and errors, silencing normal progress lines."""
+
+    def __init__(self, inner: Console) -> None:
+        self.inner = inner
+
+    def emit(self, level: Level, text: str, /) -> None:
+        if level in ("warn", "error"):
+            self.inner.emit(level, text)
+
+
 CURRENT: ContextVar[Console] = ContextVar("console", default=Terminal())
 C = TypeVar("C", bound=Console)
 

@@ -42,7 +42,7 @@ def install_models(ctx: Context, agent_dir: Path) -> None:
         content, label = oauth_models(ctx, ctx.repo / OMP_MODELS_OAUTH), "native model overrides"
     else:
         content, label = gateway_models(ctx, src), "render CODEX_BASE_URL"
-    if content is not None and write_models(ctx, agent_dir / OMP_MODELS_DST, content):
+    if content is not None and write_models(ctx, agent_dir / OMP_MODELS_DST, content) and not ctx.files.dry_run:
         item(f"{Path(OMP_MODELS_DST).name} ({label})")
 
 
@@ -97,7 +97,10 @@ class Omp(Agent, key="omp", label="oh-my-pi", executable="omp"):
         try:
             ctx.files.update(dst, TEXT, partial(yaml_merge.merge, managed=managed))
         except ValueError as exc:
-            warn(f"{dst} could not be merged ({exc}); replacing it, backup kept")
+            if ctx.files.dry_run:
+                warn(f"{dst} could not be merged ({exc}); would replace it")
+            else:
+                warn(f"{dst} could not be merged ({exc}); replacing it, backup kept")
             ctx.files.write_text(dst, managed)
 
     @staticmethod
