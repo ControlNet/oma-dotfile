@@ -225,16 +225,68 @@ def provider_edit(options: Options, env: Mapping[str, str], /) -> Callable[[list
 Edit = Callable[[list[str]], list[str]]
 
 
-def kept_valid(edit: Edit, what: str, note: Note = warn) -> Edit:
+def key_conflicts(lines: list[str], key: str) -> bool:
+    """Whether `lines` declares top-level `key` as a table or dotted key."""
+    prefix = f"{key}."
+    in_top_level = True
+    for idx in toml_statement_starts(lines):
+        line = lines[idx]
+        if header := TOML_TABLE_HEADER.match(line):
+            in_top_level = False
+            name = toml_key_name(header.group(1))
+            if name == key or name.startswith(prefix):
+                return True
+        elif in_top_level and (assignment := TOML_ASSIGNMENT_START.match(line)):
+            if toml_key_name(assignment.group(1)).startswith(prefix):
+                return True
+    return False
+
+
+def provider_conflicts(lines: list[str]) -> bool:
+    """Whether `lines` declares the provider in a shape `ensure_api_provider` does not see."""
+    if key_conflicts(lines, "model_provider"):
+        return True
+    table: str | None = ""
+    for idx in toml_statement_starts(lines):
+        line = lines[idx]
+        if header := TOML_TABLE_HEADER.match(line):
+            name = toml_key_name(header.group(1))
+            if line.lstrip().startswith("[["):
+                if name == "model_providers.codex_api":
+                    return True
+                table = None
+            else:
+                table = name
+            continue
+        if table is not None and (assignment := TOML_ASSIGNMENT_START.match(line)):
+            key = toml_key_name(assignment.group(1))
+            full = f"{table}.{key}" if table else key
+            if full in ("model_providers", "model_providers.codex_api") or (
+                    table in ("", "model_providers") and full.startswith("model_providers.codex_api.")):
+                return True
+    return False
+
+
+def kept_valid(edit: Edit, what: str, note: Note = warn,
+               conflicts: Callable[[list[str]], bool] | None = None) -> Edit:
     """`edit`, dropped (and noted) when it would break a config.toml that parsed before.
 
     The line editors cannot see every TOML shape, e.g. a provider written as an inline
     table, where appending its [table] would declare it twice and Codex would not start.
+    Without tomllib (Python 3.10), `conflicts` checks those declaration shapes.
     """
 
     def apply(lines: list[str]) -> list[str]:
         new_lines = edit(lines)
-        if toml_edit.parses(lines) is True and not toml_edit.parses(new_lines):
+        if new_lines == lines:
+            return lines
+        valid_before = toml_edit.parses(lines)
+        broken = (
+            conflicts is not None and conflicts(lines)
+            if valid_before is None
+            else valid_before and not toml_edit.parses(new_lines)
+        )
+        if broken:
             note(f"Could not set {what} in Codex config.toml without breaking it; set it by hand")
             return lines
         return new_lines
@@ -251,8 +303,10 @@ def without_bom(lines: list[str]) -> list[str]:
 
 def config_transform(ctx: Context, codex_dir: Path, note: Note = warn) -> Edit:
     """The edit this run makes to config.toml's lines: notify, shared skills, then provider."""
-    set_notify = kept_valid(partial(ensure_notify, codex_dir=codex_dir, python_bin=ctx.python), "notify", note)
-    set_provider = kept_valid(provider_edit(ctx), "the model provider", note)
+    set_notify = kept_valid(partial(ensure_notify, codex_dir=codex_dir, python_bin=ctx.python), "notify", note,
+                            conflicts=partial(key_conflicts, key="notify"))
+    set_provider = kept_valid(provider_edit(ctx), "the model provider", note,
+                              conflicts=None if ctx.options.oauth else provider_conflicts)
 
     def configure(lines: list[str]) -> list[str]:
         lines = set_notify(without_bom(lines))

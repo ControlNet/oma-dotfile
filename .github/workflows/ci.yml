@@ -35,6 +35,20 @@ jobs:
       - name: Node tests
         run: node --test "tests/*.test.mjs"
 
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install basedpyright
+        run: python -m pip install basedpyright==1.38.0
+      - name: Type check
+        run: basedpyright
+
   install:
     # A real install on the runner itself: its home and global git config are thrown away.
     name: install (${{ matrix.os }}, Python ${{ matrix.python }})

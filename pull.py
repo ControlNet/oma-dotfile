@@ -101,11 +101,12 @@ def main(argv):
         except OSError:
             clear_status()
             fail("git not found; install Git and rerun")
-        clear_status()
-        if result.returncode != 0:
-            print(result.stderr, file=sys.stderr)
-            fail("Failed to clone {}/{} ({})".format(owner, name, rev))
-        run(repo_dir, argv)
+        else:
+            clear_status()
+            if result.returncode != 0:
+                print(result.stderr, file=sys.stderr)
+                fail("Failed to clone {}/{} ({})".format(owner, name, rev))
+            run(repo_dir, argv)
 
 
 if __name__ == "__main__":

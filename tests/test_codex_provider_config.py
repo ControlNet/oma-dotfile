@@ -282,15 +282,33 @@ class CodexConfigFileTests(TestCase):
 
     def test_an_inline_provider_is_kept_and_the_user_told(self) -> None:
         # Appending [model_providers.codex_api] would declare it twice: Codex could not start.
-        for original in ('[model_providers]\ncodex_api = { name = "mine", base_url = "http://x" }\n',
+        for original in ('model_providers = { codex_api = { name = "mine" } }\n',
+                         '[model_providers]\ncodex_api = { name = "mine", base_url = "http://x" }\n',
                          'model_providers.codex_api.name = "mine"\n'):
-            with self.subTest(original=original):
-                saved = self.install(original)
-                self.assertEqual(saved["model_providers"]["codex_api"]["name"], "mine")
-                self.assertIn("notify", saved)
-                self.assertEqual(len(self.console.warnings), 1)
-                self.assertIn("by hand", self.console.warnings[0])
+            for fallback in (False, True):
+                with self.subTest(original=original, fallback=fallback):
+                    self.console.lines.clear()
+                    with patch.object(toml_edit, "tomllib", None if fallback else tomllib):
+                        saved = self.install(original)
+                    self.assertEqual(saved["model_providers"]["codex_api"]["name"], "mine")
+                    self.assertIn("notify", saved)
+                    self.assertEqual(
+                        self.console.warnings,
+                        ["Could not set the model provider in Codex config.toml without breaking it; set it by hand"],
+                    )
+
+    def test_a_notify_table_is_kept_and_the_user_told(self) -> None:
+        for fallback in (False, True):
+            with self.subTest(fallback=fallback):
                 self.console.lines.clear()
+                with patch.object(toml_edit, "tomllib", None if fallback else tomllib):
+                    saved = self.install('[notify]\nx = 1\n')
+                self.assertEqual(saved["notify"], {"x": 1})
+                self.assertEqual(saved["model_provider"], "codex_api")
+                self.assertEqual(
+                    self.console.warnings,
+                    ["Could not set notify in Codex config.toml without breaking it; set it by hand"],
+                )
 
     def test_a_byte_order_mark_does_not_push_notify_into_a_table(self) -> None:
         saved = self.install('﻿[features]\nx = true\n')
