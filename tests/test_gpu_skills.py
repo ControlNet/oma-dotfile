@@ -72,6 +72,21 @@ echo "内存：          31          10           5           0          15     
 }
 
 
+def stop_process(proc: subprocess.Popen[bytes] | subprocess.Popen[str]) -> None:
+    """Kill a started subprocess if still running, wait for it, and close its pipes."""
+    try:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        _ = proc.wait(timeout=10)
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "the scripts target Linux GPU machines")
 class ScriptTest(TestCase):
     def setUp(self) -> None:
@@ -177,7 +192,7 @@ class WatchQueueTests(ScriptTest):
         self.run_root.mkdir()
         self.log = self.run_root / "queue_t.log"
         self.queue = subprocess.Popen(["bash", "-c", 'exec -a "bash queue_t" sleep 300'])
-        self.addCleanup(self.queue.kill)
+        self.addCleanup(stop_process, self.queue)
 
     def watch(self, *paths: Path, **env: str) -> subprocess.Popen[str]:
         env = {"INTERVAL": "1", "FAIL_REGEX": "GAVE UP", "MIN_AVAIL_GB": "0", **env}
@@ -185,7 +200,7 @@ class WatchQueueTests(ScriptTest):
                                  *map(str, paths or (self.run_root,))],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 env={**self.env, **env})
-        self.addCleanup(proc.kill)
+        self.addCleanup(stop_process, proc)
         time.sleep(2)
         return proc
 
@@ -246,7 +261,7 @@ class RemoteWatchTests(ScriptTest):
         self.write("sacct", "11|COMPLETED|0:0|00:01:00|node1\n12|RUNNING|0:0|00:01:00|node2\n")
         proc = subprocess.Popen(["bash", str(REMOTE_WATCH), "cluster", "--job", "11", "--job", "12",
                                  "--interval", "1"], stdout=subprocess.PIPE, text=True, env=self.env)
-        self.addCleanup(proc.kill)
+        self.addCleanup(stop_process, proc)
         time.sleep(3)
         self.assertIsNone(proc.poll())
         self.write("sacct", "11|COMPLETED|0:0|00:01:00|node1\n12|COMPLETED|0:0|00:02:00|node2\n")
