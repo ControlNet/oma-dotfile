@@ -15,8 +15,8 @@ Optional:
     another agent drives)
   CODEX_NOTIFY_TITLE (override default: "Codex :: <project>@<hostname>")
   CODEX_NOTIFY_MAX_CHARS (default: 280)
-  CODEX_NOTIFY_HEAD (default: 50)
-  CODEX_NOTIFY_TAIL (default: 50)
+  CODEX_NOTIFY_HEAD (default: 80)
+  CODEX_NOTIFY_TAIL (default: 80)
   CODEX_NOTIFY_COMPLETE (default: true)
   CODEX_NOTIFY_NONINTERACTIVE (default: false)
   CODEX_NOTIFY_SUBAGENT (default: false)
@@ -58,8 +58,8 @@ from pathlib import Path
 
 
 DEFAULT_MAX_CHARS = 280
-DEFAULT_HEAD = 50
-DEFAULT_TAIL = 50
+DEFAULT_HEAD = 80
+DEFAULT_TAIL = 80
 DEFAULT_SUMMARIZER_TIMEOUT_SEC = 120.0
 DEFAULT_SUMMARIZER_MAX_INPUT_CHARS = 5000
 DEFAULT_DEDUP_WINDOW_SEC = 15

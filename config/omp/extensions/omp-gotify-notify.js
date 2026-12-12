@@ -17,8 +17,8 @@ import path from "node:path";
 //   GOTIFY_NOTIFY                     default true; 0 silences every notification from this process
 //   OMP_NOTIFY_TITLE                  override default "OMP :: <project>@<hostname>"
 //   OMP_NOTIFY_MAX_CHARS              default 280
-//   OMP_NOTIFY_HEAD                   default 50
-//   OMP_NOTIFY_TAIL                   default 50
+//   OMP_NOTIFY_HEAD                   default 80
+//   OMP_NOTIFY_TAIL                   default 80
 //   OMP_NOTIFY_COMPLETE               default true
 //   OMP_NOTIFY_ERROR                  default true
 //   OMP_NOTIFY_QUESTION               default true
@@ -32,8 +32,8 @@ import path from "node:path";
 //   OMP_NOTIFY_LOG_FILE                default ~/.omp/logs/gotify-notify.log
 
 const DEFAULT_MAX_CHARS = 280;
-const DEFAULT_HEAD = 50;
-const DEFAULT_TAIL = 50;
+const DEFAULT_HEAD = 80;
+const DEFAULT_TAIL = 80;
 const DEFAULT_DEDUP_WINDOW_SEC = 15;
 const DEFAULT_SUMMARIZER_TIMEOUT_MS = 8_000;
 const DEFAULT_SUMMARIZER_MAX_INPUT_CHARS = 5000;

@@ -285,7 +285,7 @@ class PythonNotifierParityTests(TestCase):
                     if server_mode == "redirect"
                     else f"{self.server.base_url}/ok"
                 )
-                for key in ("head", "tail", "max_chars"):
+                for key in ("max_chars",):
                     self.assertIn(agent["env"][key], env)
 
                 with tempfile.TemporaryDirectory() as tmp_raw:

@@ -11,8 +11,8 @@ import path from "node:path";
 // Optional:
 //   GOTIFY_NOTIFY                     default true; 0 silences every notification from this process
 //   OPENCODE_NOTIFY_TITLE             override default "OpenCode :: <project>@<hostname>"
-//   OPENCODE_NOTIFY_HEAD              default 50
-//   OPENCODE_NOTIFY_TAIL              default 50
+//   OPENCODE_NOTIFY_HEAD              default 80
+//   OPENCODE_NOTIFY_TAIL              default 80
 //   OPENCODE_NOTIFY_COMPLETE          default true (notify on root session completion)
 //   OPENCODE_NOTIFY_IDLE_CONFIRM_MS   default 10000 (check session status before notify)
 //   OPENCODE_NOTIFY_SUBAGENT          default false (notify on subagent completion)
@@ -27,8 +27,8 @@ import path from "node:path";
 //   GOTIFY_NOTIFY_SUMMARIZER_API_KEY  API key for endpoint auth
 //   GOTIFY_NOTIFY_SUMMARIZER_RESPONSES default false for Google AI Studio, true otherwise
 
-const HEAD = Number.parseInt(process.env.OPENCODE_NOTIFY_HEAD || "50", 10);
-const TAIL = Number.parseInt(process.env.OPENCODE_NOTIFY_TAIL || "50", 10);
+const HEAD = Number.parseInt(process.env.OPENCODE_NOTIFY_HEAD || "80", 10);
+const TAIL = Number.parseInt(process.env.OPENCODE_NOTIFY_TAIL || "80", 10);
 const MAX_CHARS_RAW = Number.parseInt(process.env.OPENCODE_NOTIFY_MAX_CHARS || "280", 10);
 const MAX_CHARS = Number.isFinite(MAX_CHARS_RAW) && MAX_CHARS_RAW > 0
   ? MAX_CHARS_RAW
@@ -153,7 +153,7 @@ function stripThoughtBlocks(s) {
   return normalizeText(withoutTags);
 }
 
-function preview(s, head = 50, tail = 50) {
+function preview(s, head = 80, tail = 80) {
   const t = normalizeText(s);
   if (!t) return "";
   if (t.length <= head + tail + 3) return t;

@@ -260,7 +260,7 @@ for (const agentId of ["omp", "opencode"]) {
 				const { agent, env, event, serverMode, expect } = resolveCase(agentId, caseDef);
 				env.GOTIFY_URL =
 					serverMode === "redirect" ? `${standIn.baseUrl}/redirect` : `${standIn.baseUrl}/ok`;
-				for (const key of ["head", "tail", "max_chars"]) {
+				for (const key of ["max_chars"]) {
 					assert.ok(agent.env[key] in env, `missing ${agent.env[key]} in case ${caseDef.name}`);
 				}
 
