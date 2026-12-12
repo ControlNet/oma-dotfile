@@ -605,6 +605,8 @@ class HerdrPluginsStubTests(TestCase):
         self.assertEqual(self.loader_path().read_text(encoding="utf-8"), expected_loader)
 
 
+# The CLI reads sys.platform, and neither plugin supports Windows, so nothing is checked there.
+@unittest.skipIf(WINDOWS, "the Herdr plugins are Linux and macOS only")
 class HerdrCheckModeCliTests(TestCase):
     """End-to-end `cli.main(["--check"])` with only Herdr detected (stubbed CLIs, temp HOME)."""
 
