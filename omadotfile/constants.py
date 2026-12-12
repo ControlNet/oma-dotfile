@@ -90,6 +90,30 @@ TOKSCALE_MODEL_ALIASES = "config/tokscale/model-aliases.json"
 # Live workflow DAGs in a Herdr side pane (github.com/jc01rho/omo-herdr-dag). Bump on release.
 OMO_HERDR_DAG_VERSION = "1.7.0"
 
+
+@dataclass(frozen=True)
+class HerdrPlugin:
+    """A Herdr plugin installed from GitHub; tracked at the latest commit of its ref."""
+
+    repo: str  # GitHub owner/repo
+    ref: str | None = None  # branch or tag; None follows the default branch
+    platforms: tuple[str, ...] = ("linux", "darwin")  # sys.platform values the plugin supports
+    needs_agents: tuple[str, ...] = ()  # keys in ctx.found required besides herdr
+    needs_clis: tuple[str, ...] = ()  # executables required besides herdr
+
+
+# Herdr plugins tracked at their latest upstream commit. Both declare Linux and macOS only.
+HERDR_HEELER_PLUGIN_ID = "heeler"
+HERDR_OH_MY_AGENT_PLUGIN_ID = "gavintomlins.herdr-oh-my-agent"
+HERDR_PLUGINS: dict[str, HerdrPlugin] = {
+    HERDR_HEELER_PLUGIN_ID: HerdrPlugin("ZingerLittleBee/Heeler", "plugin"),
+    HERDR_OH_MY_AGENT_PLUGIN_ID: HerdrPlugin(
+        "GavinTomlins/herdr-oh-my-agent",
+        needs_agents=("opencode",),
+        needs_clis=("bun",),
+    ),
+}
+
 # Shared skills go to ~/.agents/skills, which OpenCode, OMO Native, OMP and Codex all read
 # (Claude Code does not). The skills CLI fetches the latest upstream on every run and records
 # each skill in ~/.agents/.skill-lock.json, so `npx skills update -g` refreshes them too.

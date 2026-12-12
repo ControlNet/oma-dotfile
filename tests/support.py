@@ -134,4 +134,5 @@ def make_context(home: Path, *, repo: Path = ROOT, work: Path | None = None, oau
         source=source,
         found=frozenset(found),
         dirs=dict(dirs),
+        platform=platform,
     )

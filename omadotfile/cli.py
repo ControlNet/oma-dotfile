@@ -11,6 +11,7 @@ from omadotfile.agents.agy import Antigravity
 from omadotfile.agents.base import Agent
 from omadotfile.agents.claude import Claude
 from omadotfile.agents.codex import Codex
+from omadotfile.agents.herdr import Herdr
 from omadotfile.agents.omo import OmoConfig
 from omadotfile.agents.omo_native import OmoNative
 from omadotfile.agents.omp import Omp
@@ -26,7 +27,7 @@ from omadotfile.step import Step
 
 # One instance per agent, in the order agents are detected and reported.
 AGENTS: dict[str, Agent] = {agent.key: agent for agent in (
-    OpenCode(), OmoNative(), Omp(), Codex(), Claude(), Antigravity(), Tokscale(),
+    OpenCode(), OmoNative(), Omp(), Codex(), Claude(), Antigravity(), Tokscale(), Herdr(),
 )}
 
 # The install steps, run in this order and numbered from 1.
@@ -40,6 +41,7 @@ STEPS: tuple[Step, ...] = (
     AGENTS["claude"],
     AGENTS["agy"],
     AGENTS["tokscale"],
+    AGENTS["herdr"],
     install_shared_skills,
 )
 
@@ -220,6 +222,7 @@ def install(args: argparse.Namespace, repo: Path | None, env: Mapping[str, str] 
             source=RepoRef.from_env(env),
             found=found,
             dirs={key: agent.config_dir(env, home, sys.platform) for key, agent in AGENTS.items()},
+            platform=sys.platform,
         )
         if options.check:
             with use_console(WarningsOnly(current_console())):

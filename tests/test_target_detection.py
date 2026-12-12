@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from omadotfile import cli
-from omadotfile.agents import claude, omo_native, tokscale
+from omadotfile.agents import claude, herdr, omo_native, tokscale
 from omadotfile.agents.base import Agent
 from omadotfile.agents.claude import Claude
 from omadotfile.agents.omo_native import OmoNative
@@ -134,7 +134,7 @@ class AgentDetectionTests(TestCase):
         self.assertEqual(expand_home("rel", self.home), Path("rel"))
 
     def test_agents_are_listed_once_each_in_report_order(self) -> None:
-        self.assertEqual(list(cli.AGENTS), ["opencode", "omo", "omp", "codex", "claude", "agy", "tokscale"])
+        self.assertEqual(list(cli.AGENTS), ["opencode", "omo", "omp", "codex", "claude", "agy", "tokscale", "herdr"])
         self.assertEqual(len(cli.AGENTS), len({type(agent) for agent in cli.AGENTS.values()}))
         codex = cli.AGENTS["codex"]
         self.assertEqual((codex.key, codex.label, codex.executable), ("codex", "Codex", "codex"))
@@ -210,6 +210,7 @@ class InstallGatingTests(TestCase):
         # Never reach the developer's real ~/.wakatime.cfg.
         self.wakatime_config = self.enterContext(patch.object(wakatime, "ensure_config"))
         self.tokscale = self.enterContext(patch.object(tokscale, "install_model_aliases"))
+        self.herdr = self.enterContext(patch.object(herdr, "ensure_plugins"))
 
         # A checkout with only the files these tests need.
         self.repo = self.tmp / "repo"
@@ -456,6 +457,7 @@ class InstallGatingTests(TestCase):
             self.assertTrue(self.target_dir(name).is_dir(), name)
         self.wakatime.assert_called_once()
         self.tokscale.assert_called_once()
+        self.herdr.assert_called_once()
 
     def test_install_all_environment_variable_matches_the_flag(self) -> None:
         # Given INSTALL_ALL=1 instead of the flag, as the piped curl install would use.
