@@ -1,7 +1,7 @@
 # oma-dotfile
 
 My agent configs for OpenCode/OMO, OMO Native, oh-my-pi (OMP), Codex, Claude Code, the
-Antigravity CLI and Tokscale.
+Antigravity CLI, Tokscale and Herdr.
 
 ## Install
 
@@ -34,8 +34,8 @@ curl -fsSL https://raw.githubusercontent.com/ControlNet/oma-dotfile/master/pull.
   Pass the same mode used to install: an install made with `--oauth` must be checked with
   `--oauth`, or every routed file shows as different. `--dry-run` and `--check` cannot be combined.
 - Neither option writes a config file, but both still run the agents' read-only listings
-  (`codex plugin list`, `claude plugin list`), and those CLIs may update their own state, such
-  as a refreshed login token.
+  (`codex plugin list`, `claude plugin list`, `herdr plugin list`), and those CLIs may update
+  their own state, such as a refreshed login token.
 
 ## OpenAI OAuth
 
@@ -87,6 +87,7 @@ working in this repo do not load it.
 | Claude Code | `~/.claude` | Rule `rules/oma-dotfile.md`, Gotify plugin, WakaTime plugin, links to shared skills; commit attribution off (see [Commit attribution](#commit-attribution)) |
 | Tokscale | Tokscale `settings.json` | Model aliases from `config/tokscale/model-aliases.json` |
 | Antigravity CLI | `~/.gemini/config` | Plugin `plugins/oma-dotfile` with the rules (`rules/AGENTS.md`) and a Gotify Stop hook (see [Antigravity CLI](#antigravity-cli)); an entry in `skills.json` that makes it read the shared skills (see [Skills](#skills)) |
+| Herdr | Managed by `herdr` | GitHub plugins (`heeler`, `gavintomlins.herdr-oh-my-agent`); see [Herdr plugins](#herdr-plugins) |
 | Skills | `~/.agents/skills` | See [Skills](#skills) |
 
 ## Skills
@@ -179,6 +180,20 @@ in effect across reinstalls.
   with such letters gets no hook, with a warning.
 - Skills are not in the plugin: `skills.json` points agy at `~/.agents/skills`.
 - No WakaTime: agy has no WakaTime integration.
+
+## Herdr plugins
+
+When `herdr` is found, the installer manages these GitHub plugins on Linux and macOS (skipped on Windows, which neither plugin supports):
+
+| Plugin | Source | Needs |
+|---|---|---|
+| `heeler` | `ZingerLittleBee/Heeler` (`plugin` branch) | `herdr` |
+| `gavintomlins.herdr-oh-my-agent` | `GavinTomlins/herdr-oh-my-agent` (default branch) | `herdr`, OpenCode/OMO, `bun` |
+
+- Each run compares the installed commit (`herdr plugin list --json`) against the latest upstream commit (`git ls-remote`). Missing plugins are installed (`herdr plugin install ... --yes`), outdated ones are updated (`herdr plugin update <id> --yes`), and current ones are skipped. If `git ls-remote` fails, the installed copy stays with a warning.
+- A plugin whose needs are missing is skipped with an info line.
+- Pair a phone after `heeler` is installed by running `herdr plugin action invoke heeler.pair` yourself; the installer never runs the pair action.
+- `gavintomlins.herdr-oh-my-agent` is loaded in OpenCode through `~/.config/opencode/plugins/herdr-subagent-panes.js`, which re-exports only the default export from the plugin's `packages/herdr-subagent-panes/index.ts`. The installer does not run the plugin's `register` action because that writes `~/.config/opencode/opencode.json` (retired by this installer) and `opencode.jsonc` is overwritten from this repo on every run.
 
 ## WakaTime
 
