@@ -501,5 +501,43 @@ class RedirectTests(TestCase):
         self.assertNotIn("secret-redirect-body", log)
 
 
+class DedupAfterFailedPushTests(TestCase):
+    """The dedup cache is real; only delivery is mocked."""
+
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {
+            "GOTIFY_URL": "https://gotify.invalid",
+            "GOTIFY_TOKEN_FOR_CODEX": "synthetic-test-only-not-a-credential",
+            "CODEX_HOME": self.enterContext(tempfile.TemporaryDirectory()),
+        }, clear=True))
+        self.enterContext(patch.object(notify, "_log_line"))
+        self.enterContext(patch.object(notify, "_is_codex_acp_process_tree", return_value=False))
+        self.enterContext(patch.object(notify, "_thread_source_flags", return_value={}))
+        self.enterContext(patch.object(notify, "_summarize_with_llm", return_value=""))
+        self.push = self.enterContext(patch.object(notify, "_push_gotify"))
+
+    def run_event(self):
+        payload = {
+            "type": "agent-turn-complete",
+            "thread-id": "synthetic-dedup-thread",
+            "input-messages": ["Fix the parser."],
+            "last-assistant-message": "Implemented the parser fix.",
+        }
+        with patch.object(sys, "argv", [str(SCRIPT), json.dumps(payload)]):
+            self.assertEqual(notify.main(), 0)
+
+    def test_retry_after_failed_push_is_sent(self):
+        self.push.side_effect = notify.urllib.error.URLError("synthetic outage")
+        self.run_event()
+        self.push.side_effect = None
+        self.run_event()
+        self.assertEqual(self.push.call_count, 2)
+
+    def test_repeat_after_successful_push_is_deduplicated(self):
+        self.run_event()
+        self.run_event()
+        self.assertEqual(self.push.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

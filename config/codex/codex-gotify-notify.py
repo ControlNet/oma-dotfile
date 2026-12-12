@@ -1280,6 +1280,28 @@ def _dedup_cache_path() -> Path:
     return _codex_home() / ".gotify-notify-cache.json"
 
 
+def _dedup_key(payload: dict[str, object], message: str) -> str:
+    return f"{_payload_session_id(payload)}|{_event_type(payload)}|{message}"
+
+
+def _read_dedup_cache(cache_path: Path) -> dict[str, object]:
+    try:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        if not cache_path.exists():
+            return {}
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_dedup_cache(cache_path: Path, data: dict[str, object]) -> None:
+    try:
+        cache_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _should_send(payload: dict[str, object], message: str) -> bool:
     dedup_window_sec = _parse_int(
         _env_first(
@@ -1292,22 +1314,10 @@ def _should_send(payload: dict[str, object], message: str) -> bool:
     if dedup_window_sec <= 0:
         return True
 
-    session_id = _payload_session_id(payload)
-    event = _event_type(payload)
-    dedup_key = f"{session_id}|{event}|{message}"
+    dedup_key = _dedup_key(payload, message)
     now = int(time.time())
     cache_path = _dedup_cache_path()
-    try:
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        if cache_path.exists():
-            raw = cache_path.read_text(encoding="utf-8")
-            data = json.loads(raw)
-            if not isinstance(data, dict):
-                data = {}
-        else:
-            data = {}
-    except (OSError, json.JSONDecodeError):
-        data = {}
+    data = _read_dedup_cache(cache_path)
 
     last = data.get(dedup_key)
     if isinstance(last, int) and now - last < dedup_window_sec:
@@ -1319,11 +1329,16 @@ def _should_send(payload: dict[str, object], message: str) -> bool:
         if isinstance(key, str) and isinstance(value, int) and now - value < dedup_window_sec:
             compacted[key] = value
     compacted[dedup_key] = now
-    try:
-        cache_path.write_text(json.dumps(compacted, ensure_ascii=False), encoding="utf-8")
-    except OSError:
-        pass
+    _write_dedup_cache(cache_path, compacted)
     return True
+
+
+def _forget_sent(payload: dict[str, object], message: str) -> None:
+    """Drop a claim whose push failed, so a retry inside the window is not deduplicated."""
+    cache_path = _dedup_cache_path()
+    data = _read_dedup_cache(cache_path)
+    if data.pop(_dedup_key(payload, message), None) is not None:
+        _write_dedup_cache(cache_path, data)
 
 
 def _push_gotify(base_url: str, token: str, title: str, message: str) -> None:
@@ -1433,6 +1448,7 @@ def main() -> int:
     if not _should_send(payload, message):
         _log_line("run_skip reason=dedup")
         return 0
+    dedup_message = message
 
     if summarize_source:
         _log_line(f"summarizer_attempt input_chars={len(summarize_source)}")
@@ -1460,9 +1476,11 @@ def main() -> int:
     except urllib.error.HTTPError as exc:
         exc.close()
         _log_line(f"gotify_push_failed status={exc.code}")
+        _forget_sent(payload, dedup_message)
         return 0
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         _log_line(f"gotify_push_failed kind={type(exc).__name__} detail={_log_preview(exc)}")
+        _forget_sent(payload, dedup_message)
         return 0
 
     return 0
