@@ -62,7 +62,7 @@ Rerun without `--oauth` to switch back.
 | `GITHUB_PERSONAL_ACCESS_TOKEN` | gh tools |
 | `NOTION_API_TOKEN` | notion-api skill |
 | `GOTIFY_URL`, `GOTIFY_TOKEN_FOR_OPENCODE` | Gotify |
-| `GOTIFY_TOKEN_FOR_CODEX`, `GOTIFY_TOKEN_FOR_OMP`, `GOTIFY_TOKEN_FOR_CLAUDE`, `GOTIFY_TOKEN_FOR_AGY` | Per-agent token; defaults to `GOTIFY_TOKEN_FOR_OPENCODE` |
+| `GOTIFY_TOKEN_FOR_CODEX`, `GOTIFY_TOKEN_FOR_OMP`, `GOTIFY_TOKEN_FOR_CLAUDE`, `GOTIFY_TOKEN_FOR_AGY` | Per-agent token; falls back to `GOTIFY_TOKEN_FOR_OPENCODE`. After that, Claude Code tries the Codex and then the OMP token, and OMP tries the Codex token |
 | `OPENCODE_NOTIFY_TITLE`, `CODEX_NOTIFY_TITLE`, `OMP_NOTIFY_TITLE`, `CLAUDE_NOTIFY_TITLE`, `AGY_NOTIFY_TITLE` | Gotify title; default `<Agent> :: <project>@<hostname>` |
 | `GOTIFY_NOTIFY=0` | No Gotify notifications from that agent process, e.g. for agents another agent starts through Herdr |
 | `GOTIFY_NOTIFY_SUMMARIZER_MODEL`, `GOTIFY_NOTIFY_SUMMARIZER_ENDPOINT`, `GOTIFY_NOTIFY_SUMMARIZER_API_KEY` | Summarize notifications with an OpenAI-compatible API |

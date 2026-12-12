@@ -79,10 +79,13 @@ and an Actions run keeps the old commit subject as its title until the run is de
   `GOTIFY_NOTIFY` and completion toggles, titles, truncation, token fallback and a 302 answer.
   OpenCode's V1 differences are listed in the table under `known_differences` and skipped for
   OpenCode only. It found one bug: agy's `deliver()` ignored `GOTIFY_NOTIFY`.
-- Differences the table works around by setting values explicitly, not fixed: default
-  HEAD/TAIL is 50/50 for Codex, OMP and OpenCode and 80/80 for Claude and agy; Claude and OMP fall
-  back to more per-agent tokens than the README lists; `MAX_CHARS <= 0` falls back to 280 in
-  Codex and OpenCode but clamps to 1 elsewhere; Codex keeps its dedup entry after a failed push.
+- Differences the table found and how each was settled. Default HEAD/TAIL was 50/50 for
+  Codex, OMP and OpenCode and 80/80 for Claude and agy; all five now use 80/80, and the case
+  `truncate-preview-default-length` leaves both unset to check it. Claude and OMP fall back to
+  more per-agent tokens than the README listed; the README now lists them and the code stayed.
+  Codex kept its dedup entry after a failed push, so a retry inside the window was dropped; it
+  now removes the entry, as the others do. Left as is: `MAX_CHARS <= 0` falls back to 280 in
+  Codex and OpenCode but clamps to 1 elsewhere.
 - `--dry-run` and `--check` go through `Files(dry_run=True)` and `Runner.mutate`. Installing
   commands are recorded instead of run, and the steps that depend on them are listed as not
   checked. A real `--check` on a machine runs `codex plugin list` and `claude plugin list`;
