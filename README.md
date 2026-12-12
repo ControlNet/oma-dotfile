@@ -183,17 +183,23 @@ in effect across reinstalls.
 
 ## Herdr plugins
 
-When `herdr` is found, the installer manages these GitHub plugins on Linux and macOS (skipped on Windows, which neither plugin supports):
+When `herdr` is found, the installer manages these Herdr plugins. Both support only Linux
+and macOS, so they are skipped on Windows.
 
 | Plugin | Source | Needs |
 |---|---|---|
-| `heeler` | `ZingerLittleBee/Heeler` (`plugin` branch) | `herdr` |
-| `gavintomlins.herdr-oh-my-agent` | `GavinTomlins/herdr-oh-my-agent` (default branch) | `herdr`, OpenCode/OMO, `bun` |
+| `heeler` | `ZingerLittleBee/Heeler`, `plugin` branch | `herdr` |
+| `gavintomlins.herdr-oh-my-agent` | `GavinTomlins/herdr-oh-my-agent`, default branch | `herdr`, OpenCode/OMO, `bun` |
 
-- Each run compares the installed commit (`herdr plugin list --json`) against the latest upstream commit (`git ls-remote`). Missing plugins are installed (`herdr plugin install ... --yes`), outdated ones are updated (`herdr plugin update <id> --yes`), and current ones are skipped. If `git ls-remote` fails, the installed copy stays with a warning.
-- A plugin whose needs are missing is skipped with an info line.
-- Pair a phone after `heeler` is installed by running `herdr plugin action invoke heeler.pair` yourself; the installer never runs the pair action.
-- `gavintomlins.herdr-oh-my-agent` is loaded in OpenCode through `~/.config/opencode/plugins/herdr-subagent-panes.js`, which re-exports only the default export from the plugin's `packages/herdr-subagent-panes/index.ts`. The installer does not run the plugin's `register` action because that writes `~/.config/opencode/opencode.json` (retired by this installer) and `opencode.jsonc` is overwritten from this repo on every run.
+- Like the skills, each plugin follows its latest upstream commit. A run compares the commit
+  `herdr plugin list --json` reports with `git ls-remote`, installs a missing plugin, updates
+  an outdated one and skips a current one. If `git ls-remote` fails, the installed copy stays.
+- A plugin whose needs are missing is skipped with a line saying which.
+- To pair a phone with Heeler, run `herdr plugin action invoke heeler.pair` yourself.
+- herdr-oh-my-agent is loaded into OpenCode by `~/.config/opencode/plugins/herdr-subagent-panes.js`,
+  a one-line file that re-exports the plugin's `packages/herdr-subagent-panes/index.ts`. The
+  plugin's own `register` action is not used: it writes `opencode.json`, which this installer
+  retires, and `opencode.jsonc` is rewritten from this repo on every run.
 
 ## WakaTime
 
