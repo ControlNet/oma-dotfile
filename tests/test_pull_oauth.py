@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from omadotfile import cli
-from omadotfile.agents import claude, codex, omo, omo_native, omp, opencode, tokscale
+from omadotfile.agents import claude, codex, herdr, omo, omo_native, omp, opencode, tokscale
 from omadotfile.agents.base import Component
 from omadotfile.constants import OMP_MODELS, OMP_MODELS_OAUTH
 from omadotfile.core.jsonc import read_jsonc_object
@@ -222,6 +222,7 @@ class OAuthTests(TestCase):
         }
         self.enterContext(patch.object(claude, 'install_plugins'))
         self.enterContext(patch.object(tokscale, 'install_model_aliases'))
+        self.enterContext(patch.object(herdr, 'ensure_plugins'))
         # The agent CLIs are never invoked here.
         plugins = self.enterContext(patch.object(wakatime, 'ensure_plugins'))
         # Nor npm and the omo-herdr-dag installer,

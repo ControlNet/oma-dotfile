@@ -82,6 +82,33 @@ NPX_STUB = STUB_PRELUDE + textwrap.dedent("""
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
+HERDR_STUB = STUB_PRELUDE + textwrap.dedent(f"""
+    state_path = Path(os.environ["HOME"]) / ".config" / "herdr" / ".stub-plugins.json"
+    plugins = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {{}}
+    repo_to_id = {{
+        "ZingerLittleBee/Heeler": "heeler",
+        "GavinTomlins/herdr-oh-my-agent": "gavintomlins.herdr-oh-my-agent",
+    }}
+    if args == ["plugin", "list", "--json"]:
+        print(json.dumps({{"result": {{"plugins": list(plugins.values())}}}}))
+    elif args[:2] == ["plugin", "install"]:
+        plugin_id = repo_to_id[args[2]]
+        root = str(Path(os.environ["HOME"]) / ".config" / "herdr" / "plugins" / plugin_id)
+        plugins[plugin_id] = {{
+            "plugin_id": plugin_id,
+            "plugin_root": root,
+            "platforms": ["linux", "macos"],
+            "source": {{"resolved_commit": "{COMMIT}"}},
+        }}
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(plugins), encoding="utf-8")
+        print("{{}}")
+    elif args[:2] == ["plugin", "update"]:
+        plugins[args[2]]["source"]["resolved_commit"] = "{COMMIT}"
+        state_path.write_text(json.dumps(plugins), encoding="utf-8")
+        print("{{}}")
+""")
+
 # A broken CLI: logs its argv like the others, then fails.
 FAILING_STUB = STUB_PRELUDE + "sys.exit(1)\n"
 
@@ -93,9 +120,9 @@ class InstallRunTests(TestCase):
         self.home.mkdir()
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for name, script in (("codex", CODEX_STUB), ("claude", CLAUDE_STUB), ("npx", NPX_STUB)):
+        for name, script in (("codex", CODEX_STUB), ("claude", CLAUDE_STUB), ("npx", NPX_STUB), ("herdr", HERDR_STUB)):
             _ = write_cli(bin_dir / name, script)
-        for name in ("opencode", "omo", "omp", "agy"):
+        for name in ("opencode", "omo", "omp", "agy", "bun"):
             _ = write_cli(bin_dir / name)
         _ = link_cli(bin_dir / "git", shutil.which("git") or "git")
         _ = link_cli(bin_dir / "python3", sys.executable)
@@ -141,7 +168,7 @@ class InstallRunTests(TestCase):
         # No step is skipped (console.step's skip line); a step's own optional parts may be.
         self.assertFalse([line for line in printed.warnings if line.startswith("         skipped: ")])
         self.assertIn(f"Using repository: {ROOT}", printed.of("info"))  # a checkout of its own
-        self.assertTrue([line for line in printed.of("info") if line.startswith("[10/10] ")])
+        self.assertTrue([line for line in printed.of("info") if line.startswith("[11/11] ")])
         for path in (".config/opencode/opencode.jsonc", ".config/opencode/AGENTS.md",
                      ".omo/omo.jsonc", ".omo/agent/models.json", ".omp/agent/models.yml",
                      ".codex/config.toml", ".claude/rules/oma-dotfile.md",
@@ -151,6 +178,8 @@ class InstallRunTests(TestCase):
                      ".gemini/config/skills.json", ".gemini/config/plugins/oma-dotfile/rules/AGENTS.md",
                      ".gemini/config/plugins/oma-dotfile/hooks.json"):
             self.assertTrue((self.home / path).is_file(), path)
+        if not WINDOWS:
+            self.assertTrue((self.home / ".config/opencode/plugins/herdr-subagent-panes.js").is_file())
         self.assertTrue((self.home / ".codex" / ".stub-wakatime").exists())
         self.assertTrue((self.home / ".claude" / ".stub-wakatime").exists())
 
@@ -175,7 +204,7 @@ class InstallRunTests(TestCase):
         self.assertRegex(summary, r"^\d+ skills? from \d+ sources? unchanged$")
         # Only the listings run again: no plugin is re-added and no skill re-installed.
         rerun = self.stub_calls()[calls:]
-        self.assertFalse([call for call in rerun if "add" in call or "install" in call], rerun)
+        self.assertFalse([call for call in rerun if "add" in call or "install" in call or "update" in call], rerun)
 
     def test_changed_user_config_is_backed_up_once(self):
         self.install()
@@ -189,12 +218,12 @@ class InstallRunTests(TestCase):
         self.assertEqual([path.read_text() for path in backups], ["edited by hand\n"])
 
     def test_failing_agent_clis_are_warned_about_and_the_install_goes_on(self):
-        for name in ("codex", "claude", "npx"):
+        for name in ("codex", "claude", "npx", "herdr"):
             _ = write_cli(self.root / "bin" / name, FAILING_STUB)
 
         _, printed = self.install()
 
-        self.assertTrue([line for line in printed.of("info") if line.startswith("[10/10] ")])
+        self.assertTrue([line for line in printed.of("info") if line.startswith("[11/11] ")])
         self.assertIn("Installation complete!", printed.of("success"))
         # BIN/codex for <bin>/codex, and for <bin>\codex.CMD as `which` reports it on Windows.
         stand_in = re.compile(re.escape(str(self.root / "bin")) + r"[\\/]([\w-]+)(?:\.cmd)?\b", re.IGNORECASE)
@@ -211,6 +240,8 @@ class InstallRunTests(TestCase):
             "BIN/claude plugin marketplace list --json failed with exit code 1",
             f"BIN/claude plugin marketplace add {wakatime}/claude-code-wakatime.git failed with exit code 1",
         ])
+        if not WINDOWS:
+            self.assertIn("BIN/herdr plugin list --json failed with exit code 1", warnings)
         # Each skills CLI run fails on its own; the next source is still tried.
         adds = [call for call in self.stub_calls() if call[0] == "npx"]
         self.assertEqual(len(skill_warnings), 2 * len(adds))
@@ -218,14 +249,17 @@ class InstallRunTests(TestCase):
             self.assertEqual(failed, f"BIN/npx {' '.join(call[1:])} failed with exit code 1")
             self.assertRegex(why, rf"^(Not installed|Nothing installed) from {re.escape(call[4])}")
         # The listings fail softly: every CLI still gets as far as adding its marketplace.
-        self.assertEqual([call[:4] for call in self.stub_calls() if call[0] != "npx"], [
+        expected_non_npx = [
             ["codex", "plugin", "list", "--marketplace"],
             ["codex", "plugin", "marketplace", "list"],
             ["codex", "plugin", "marketplace", "add"],
             ["claude", "plugin", "list", "--json"],
             ["claude", "plugin", "marketplace", "list"],
             ["claude", "plugin", "marketplace", "add"],
-        ])
+        ]
+        if not WINDOWS:
+            expected_non_npx.append(["herdr", "plugin", "list", "--json"])
+        self.assertEqual([call[:4] for call in self.stub_calls() if call[0] != "npx"], expected_non_npx)
 
     def test_missing_required_repo_file_exits(self):
         repo = self.root / "repo"

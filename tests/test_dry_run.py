@@ -89,6 +89,33 @@ NPX_STUB = STUB_PRELUDE + textwrap.dedent("""
     print(json.dumps([{"name": name, "status": "installed"} for name in names]))
 """)
 
+HERDR_STUB = STUB_PRELUDE + textwrap.dedent(f"""
+    state_path = Path(os.environ["HOME"]) / ".config" / "herdr" / ".stub-plugins.json"
+    plugins = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {{}}
+    repo_to_id = {{
+        "ZingerLittleBee/Heeler": "heeler",
+        "GavinTomlins/herdr-oh-my-agent": "gavintomlins.herdr-oh-my-agent",
+    }}
+    if args == ["plugin", "list", "--json"]:
+        print(json.dumps({{"result": {{"plugins": list(plugins.values())}}}}))
+    elif args[:2] == ["plugin", "install"]:
+        plugin_id = repo_to_id[args[2]]
+        root = str(Path(os.environ["HOME"]) / ".config" / "herdr" / "plugins" / plugin_id)
+        plugins[plugin_id] = {{
+            "plugin_id": plugin_id,
+            "plugin_root": root,
+            "platforms": ["linux", "macos"],
+            "source": {{"resolved_commit": "{COMMIT}"}},
+        }}
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps(plugins), encoding="utf-8")
+        print("{{}}")
+    elif args[:2] == ["plugin", "update"]:
+        plugins[args[2]]["source"]["resolved_commit"] = "{COMMIT}"
+        state_path.write_text(json.dumps(plugins), encoding="utf-8")
+        print("{{}}")
+""")
+
 # Commands that read state without changing anything on disk or in global config.
 def is_readonly_command(command: list[str]) -> bool:
     name = Path(command[0]).stem.lower()
@@ -101,6 +128,8 @@ def is_readonly_command(command: list[str]) -> bool:
         return False
     if name in ("codex", "claude"):
         return args[:2] == ["plugin", "list"] or args[:3] == ["plugin", "marketplace", "list"]
+    if name == "herdr":
+        return args[:2] == ["plugin", "list"]
     return False
 
 
@@ -454,8 +483,9 @@ class FullInstallDryRunAndCheckTests(TestCase):
             return code, None, printed
 
     def test_empty_home_dry_run_and_check_change_nothing_and_run_no_installers(self):
-        # Also make herdr/node/npm visible so omo-herdr-dag is exercised too.
-        for tool in ("herdr", "node", "npm"):
+        # Also make herdr/node/npm visible so omo-herdr-dag and Herdr plugins are exercised too.
+        _ = write_cli(self.bin_dir / "herdr", HERDR_STUB)
+        for tool in ("node", "npm"):
             _ = write_cli(self.bin_dir / tool)
         before = snapshot_tree(self.home, self.gitconfig)
 
@@ -509,10 +539,12 @@ class FullInstallDryRunAndCheckTests(TestCase):
         self.assertIn("--oauth", oauth_check.text)
 
     def test_check_reports_unchecked_steps_instead_of_plain_in_sync(self):
+        # Install with herdr present so its plugins are in sync, then expose node/npm so
+        # omo-herdr-dag hits npm pack and cannot be checked.
+        _ = write_cli(self.bin_dir / "herdr", HERDR_STUB)
         code, _, _ = self.run_cli("--all")
         self.assertEqual(code, 0)
-        # Now expose herdr/node/npm so omo-herdr-dag hits npm pack and cannot be checked.
-        for tool in ("herdr", "node", "npm"):
+        for tool in ("node", "npm"):
             _ = write_cli(self.bin_dir / tool)
         before = snapshot_tree(self.home, self.gitconfig)
 

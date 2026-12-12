@@ -62,6 +62,7 @@ omadotfile/
     claude.py              rules, plugins, attribution setting, commit-msg hook
     agy.py                 plugins/oma-dotfile (rules, Gotify Stop hook), skills.json entry
     tokscale.py            model aliases
+    herdr.py               Herdr GitHub plugins, OpenCode loader for herdr-oh-my-agent
   features/                steps that span several agents
     wakatime.py            cfg + plugin installs through two CLI adapters
     skills.py              shared skills through the skills CLI

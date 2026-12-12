@@ -98,6 +98,7 @@ class Context:
     source: RepoRef = RepoRef()
     found: frozenset[str] = frozenset()  # keys of the agents to install for
     dirs: Mapping[str, Path] = field(default_factory=dict)  # config dir per agent key
+    platform: str = "linux"  # sys.platform from the composition root
 
     @cached_property
     def files(self) -> Files:
