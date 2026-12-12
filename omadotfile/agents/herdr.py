@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Literal
 
 from omadotfile.agents.base import Agent
 from omadotfile.console import info, success, warn
@@ -129,12 +128,12 @@ def safe_list_plugins(ctx: Context) -> dict[str, InstalledPlugin]:
 
 @inject
 @skips
-def run_mutation(runner: Runner, /, command: list[str], change: str) -> Literal["ran", "skipped"]:
-    """Run a mutating herdr plugin command; in dry-run, record `change` and return 'skipped'."""
+def run_mutation(runner: Runner, /, command: list[str], change: str) -> bool:
+    """Run a mutating herdr plugin command; in dry-run, record `change` instead and return False."""
     if runner.mutate(command) is SKIPPED:
         runner.changes.append(change)
-        return "skipped"
-    return "ran"
+        return False
+    return True
 
 
 @inject
@@ -160,6 +159,33 @@ def ensure_subagent_panes_loader(ctx: Context, entry: InstalledPlugin | None) ->
         _ = write_loader(ctx, dst, entry.plugin_root)
 
 
+def ensure_plugin(ctx: Context, plugin_id: str, spec: HerdrPlugin,
+                  entry: InstalledPlugin | None) -> InstalledPlugin | None:
+    """Install or update one plugin; return how it is installed afterwards, None if it is not."""
+    if entry is None:
+        command, change, done = (install_command(spec),
+                                 f"herdr plugin {plugin_id} (not installed; would install {spec.repo})",
+                                 "Installed")
+    else:
+        latest = skills.ls_remote_commit(ctx, plugin_source(spec))
+        if latest is None:
+            warn(f"Could not check latest commit for Herdr plugin {plugin_id} ({spec.repo}); "
+                 "keeping installed version")
+            return entry
+        if entry.resolved_commit == latest:
+            info(f"Herdr plugin {plugin_id} already up to date; skip")
+            return entry
+        command, change, done = (update_command(plugin_id),
+                                 f"herdr plugin {plugin_id} (out of date; would update)", "Updated")
+    if not run_mutation(ctx, command, change):  # dry-run or failed: installed state unchanged
+        return entry
+    success(f"{done} Herdr plugin: {plugin_id}")
+    if entry is None and plugin_id == HERDR_HEELER_PLUGIN_ID:
+        info(HEELER_PAIR_HINT)
+    refreshed = safe_list_plugins(ctx)  # plugin_root and commit after the change
+    return None if refreshed is None else refreshed.get(plugin_id)
+
+
 @requires("herdr", skip="         Herdr plugins skipped: herdr not found")
 @skips
 def ensure_plugins(ctx: Context) -> None:
@@ -176,51 +202,9 @@ def ensure_plugins(ctx: Context) -> None:
 
     installed = list_plugins(ctx)
     for plugin_id, spec in eligible:
-        entry = installed.get(plugin_id)
-        if entry is None:
-            outcome = run_mutation(
-                ctx,
-                install_command(spec),
-                f"herdr plugin {plugin_id} (not installed; would install {spec.repo})",
-            )
-            if outcome == "ran":
-                success(f"Installed Herdr plugin: {plugin_id}")
-                if plugin_id == HERDR_HEELER_PLUGIN_ID:
-                    info(HEELER_PAIR_HINT)
-                if plugin_id == HERDR_OH_MY_AGENT_PLUGIN_ID:
-                    refreshed = safe_list_plugins(ctx)
-                    if refreshed is not None:
-                        ensure_subagent_panes_loader(ctx, refreshed.get(plugin_id))
-            elif outcome == "skipped" and plugin_id == HERDR_OH_MY_AGENT_PLUGIN_ID:
-                ensure_subagent_panes_loader(ctx, None)
-            continue
-
-        latest = skills.ls_remote_commit(ctx, plugin_source(spec))
-        if latest is None:
-            warn(f"Could not check latest commit for Herdr plugin {plugin_id} ({spec.repo}); keeping installed version")
-            if plugin_id == HERDR_OH_MY_AGENT_PLUGIN_ID:
-                ensure_subagent_panes_loader(ctx, entry)
-            continue
-
-        if entry.resolved_commit == latest:
-            info(f"Herdr plugin {plugin_id} already up to date; skip")
-            if plugin_id == HERDR_OH_MY_AGENT_PLUGIN_ID:
-                ensure_subagent_panes_loader(ctx, entry)
-            continue
-
-        outcome = run_mutation(
-            ctx,
-            update_command(plugin_id),
-            f"herdr plugin {plugin_id} (out of date; would update)",
-        )
-        if outcome == "ran":
-            success(f"Updated Herdr plugin: {plugin_id}")
-            if plugin_id == HERDR_OH_MY_AGENT_PLUGIN_ID:
-                refreshed = safe_list_plugins(ctx)
-                if refreshed is not None:
-                    ensure_subagent_panes_loader(ctx, refreshed.get(plugin_id))
-        elif outcome == "skipped" and plugin_id == HERDR_OH_MY_AGENT_PLUGIN_ID:
-            ensure_subagent_panes_loader(ctx, entry)
+        current = ensure_plugin(ctx, plugin_id, spec, installed.get(plugin_id))
+        if plugin_id == HERDR_OH_MY_AGENT_PLUGIN_ID:
+            ensure_subagent_panes_loader(ctx, current)
 
 
 class Herdr(Agent, key="herdr", label="Herdr", executable="herdr"):

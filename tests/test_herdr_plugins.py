@@ -305,6 +305,7 @@ class HerdrPluginsStubTests(TestCase):
         self.assertEqual(herdr_calls, [
             ["herdr", "plugin", "list", "--json"],
             ["herdr", "plugin", "install", "ZingerLittleBee/Heeler", "--ref", "plugin", "--yes"],
+            ["herdr", "plugin", "list", "--json"],
             ["herdr", "plugin", "install", "GavinTomlins/herdr-oh-my-agent", "--yes"],
             ["herdr", "plugin", "list", "--json"],
         ])
@@ -387,6 +388,7 @@ class HerdrPluginsStubTests(TestCase):
         self.assertEqual(herdr_calls, [
             ["herdr", "plugin", "list", "--json"],
             ["herdr", "plugin", "update", HEELER_ID, "--yes"],
+            ["herdr", "plugin", "list", "--json"],
             ["herdr", "plugin", "update", OH_MY_AGENT_ID, "--yes"],
             ["herdr", "plugin", "list", "--json"],
         ])
@@ -470,6 +472,7 @@ class HerdrPluginsStubTests(TestCase):
         self.assertEqual(herdr_calls, [
             ["herdr", "plugin", "list", "--json"],
             ["herdr", "plugin", "install", "ZingerLittleBee/Heeler", "--ref", "plugin", "--yes"],
+            ["herdr", "plugin", "list", "--json"],
         ])
         self.assertFalse(self.loader_path().exists())
         skip_lines = [line for line in printed.of("info") if OH_MY_AGENT_ID in line and "opencode" in line]
@@ -486,6 +489,7 @@ class HerdrPluginsStubTests(TestCase):
         self.assertEqual(herdr_calls, [
             ["herdr", "plugin", "list", "--json"],
             ["herdr", "plugin", "install", "ZingerLittleBee/Heeler", "--ref", "plugin", "--yes"],
+            ["herdr", "plugin", "list", "--json"],
         ])
         self.assertFalse(self.loader_path().exists())
         skip_lines = [line for line in printed.of("info") if OH_MY_AGENT_ID in line and "bun" in line]
