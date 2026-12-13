@@ -55,7 +55,9 @@ Unless the user allows it, ask before anything others can see, anything irrevers
 beyond budget, or a change of scope or direction.
 
 Only one manager runs the project at a time. If `status.md` names another agent, ask the user
-before taking over.
+before taking over. Inside Herdr, name yourself `pm-<project>` with `herdr agent rename` when you
+take the role, and clear the name when it ends. When you take over from a manager that still holds
+the name, clear it there and tell that agent the role has moved.
 
 ## The project record and profile
 
