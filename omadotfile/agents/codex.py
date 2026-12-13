@@ -1,4 +1,4 @@
-"""Codex: AGENTS.md, the Gotify notifier, and config.toml (notify, provider, skills)."""
+"""Codex: AGENTS.md, the Gotify notifier, and config.toml (notify, permissions, provider, skills)."""
 
 from collections.abc import Callable, Mapping
 from functools import partial
@@ -8,7 +8,7 @@ import re
 
 from omadotfile.agents.base import Agent
 from omadotfile.console import Note, info, success, warn
-from omadotfile.constants import CODEX_DISABLED_SHARED_SKILLS, CODEX_FILES
+from omadotfile.constants import CODEX_DISABLED_SHARED_SKILLS, CODEX_FILES, CODEX_PERMISSIONS
 from omadotfile.context import Context, Options
 from omadotfile.core.codec import LINES
 from omadotfile.core.errors import warns_on
@@ -294,6 +294,15 @@ def kept_valid(edit: Edit, what: str, note: Note = warn,
     return apply
 
 
+def ensure_permissions(lines: list[str], note: Note = warn) -> list[str]:
+    """Set each CODEX_PERMISSIONS key at top level; one that would break the file is noted."""
+    for key, value in CODEX_PERMISSIONS.items():
+        line = f"{key} = {toml_basic_string(value)}"
+        set_key = partial(ensure_top_level_config_line, desired_line=line, key=key)
+        lines = kept_valid(set_key, key, note, conflicts=partial(key_conflicts, key=key))(lines)
+    return lines
+
+
 def without_bom(lines: list[str]) -> list[str]:
     """Lines without a leading byte order mark, which hides the first line's table header."""
     if lines and lines[0].startswith("﻿"):
@@ -302,7 +311,7 @@ def without_bom(lines: list[str]) -> list[str]:
 
 
 def config_transform(ctx: Context, codex_dir: Path, note: Note = warn) -> Edit:
-    """The edit this run makes to config.toml's lines: notify, shared skills, then provider."""
+    """The edit this run makes to config.toml's lines: notify, permissions, shared skills, then provider."""
     set_notify = kept_valid(partial(ensure_notify, codex_dir=codex_dir, python_bin=ctx.python), "notify", note,
                             conflicts=partial(key_conflicts, key="notify"))
     set_provider = kept_valid(provider_edit(ctx), "the model provider", note,
@@ -310,6 +319,7 @@ def config_transform(ctx: Context, codex_dir: Path, note: Note = warn) -> Edit:
 
     def configure(lines: list[str]) -> list[str]:
         lines = set_notify(without_bom(lines))
+        lines = ensure_permissions(lines, note)
         lines = ensure_shared_skills_disabled(lines, ctx.shared_skills_dir, note)
         return set_provider(lines)
 

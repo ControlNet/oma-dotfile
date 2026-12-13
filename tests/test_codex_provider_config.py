@@ -258,6 +258,72 @@ class CodexSharedSkillOverrideTests(TestCase):
         self.assertEqual(saved["skills"]["config"], [{"path": shared, "enabled": False}])
 
 
+class CodexPermissionsTests(TestCase):
+    """Codex runs with full permissions: no sandbox and no approval prompts."""
+
+    sandbox = 'sandbox_mode = "danger-full-access"'
+    approval = 'approval_policy = "never"'
+
+    def test_missing_keys_go_before_the_first_table(self) -> None:
+        # Given a config with neither key and a table after the top-level settings.
+        lines = ["# my settings", 'model = "gpt-5"', "[tui]", "theme = 1"]
+        # Then both keys are top-level, and every other line stays where it was.
+        self.assertEqual(codex.ensure_permissions(lines),
+                         ["# my settings", 'model = "gpt-5"', self.sandbox, self.approval, "[tui]", "theme = 1"])
+        self.assertEqual(codex.ensure_permissions([]), [self.sandbox, self.approval])
+
+    def test_other_values_are_replaced_in_place(self) -> None:
+        # Given the keys at top level with other values, a comment, and the same keys in tables.
+        lines = [
+            'sandbox_mode = "workspace-write" # mine',
+            'model = "gpt-5"',
+            "approval_policy = 'on-request'",
+            "[sandbox_workspace_write]",
+            "network_access = true",
+            "[profiles.x]",
+            'sandbox_mode = "read-only"',
+            'approval_policy = "untrusted"',
+        ]
+        # Then only the top-level assignments change; the tables keep their own values.
+        self.assertEqual(codex.ensure_permissions(lines),
+                         [self.sandbox, 'model = "gpt-5"', self.approval, *lines[3:]])
+
+    def test_second_run_changes_nothing(self) -> None:
+        once = codex.ensure_permissions(['model = "gpt-5"', "[tui]"])
+        self.assertEqual(codex.ensure_permissions(once), once)
+
+    @requires_tomllib
+    def test_a_key_written_as_a_table_is_kept_and_the_user_told(self) -> None:
+        for fallback in (False, True):
+            with self.subTest(fallback=fallback):
+                notes: list[str] = []
+                lines = ["[approval_policy]", "x = 1"]
+                with patch.object(toml_edit, "tomllib", None if fallback else tomllib):
+                    result = codex.ensure_permissions(lines, notes.append)
+                self.assertEqual(result, [self.sandbox, *lines])
+                self.assertEqual(
+                    notes, ["Could not set approval_policy in Codex config.toml without breaking it; set it by hand"])
+
+    @requires_tomllib
+    def test_full_config_install_sets_them_and_keeps_the_rest(self) -> None:
+        original = ('# my settings\nmodel = "gpt-5"\napproval_policy = "on-request"\n'
+                    '[profiles.x]\nsandbox_mode = "read-only"\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.toml"
+            _ = config.write_text(original, encoding="utf-8")
+            ctx = make_context(Path(tmp), env=GATEWAY_ENV, stamp="permissions-test")
+            codex.ensure_config(ctx, Path(tmp))
+            first = config.read_text(encoding="utf-8")
+            codex.ensure_config(ctx, Path(tmp))
+            self.assertEqual(config.read_text(encoding="utf-8"), first)
+        saved = tomllib.loads(first)
+        self.assertEqual(saved["sandbox_mode"], "danger-full-access")
+        self.assertEqual(saved["approval_policy"], "never")
+        self.assertEqual(saved["model"], "gpt-5")
+        self.assertEqual(saved["profiles"]["x"], {"sandbox_mode": "read-only"})
+        self.assertTrue(first.startswith("# my settings\n"))
+
+
 class CodexUnreadableConfigTests(TestCase):
     def test_a_config_that_is_not_utf8_is_left_alone_with_a_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

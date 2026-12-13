@@ -70,6 +70,8 @@ CODEX_FILES = (
 # Codex bundles its own copy of these, which Codex keeps using; the shared copies in
 # ~/.agents/skills are switched off in Codex only, so every other agent still gets them.
 CODEX_DISABLED_SHARED_SKILLS = ("skill-creator",)
+# Top-level config.toml keys: Codex runs without a sandbox and without approval prompts.
+CODEX_PERMISSIONS = {"sandbox_mode": "danger-full-access", "approval_policy": "never"}
 
 CLAUDE_FILES = (FileSpec(SHARED_RULES, "rules/oma-dotfile.md"),)
 CLAUDE_PLUGINS_DIR = "config/claude/plugins"  # each plugin dir goes to <config>/skills/<name>
