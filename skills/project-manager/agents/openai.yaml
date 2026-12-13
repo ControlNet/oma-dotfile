@@ -1,0 +1,5 @@
+interface:
+  display_name: "Project Manager"
+  short_description: "Manage one project: shared record, delegation, follow-up, evidence, reports."
+policy:
+  allow_implicit_invocation: false
