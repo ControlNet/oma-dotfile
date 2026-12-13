@@ -86,7 +86,7 @@ working in this repo do not load it.
 | Codex | `~/.codex` | `AGENTS.md`, Gotify notifier, WakaTime plugin; `config.toml` turns off the shared `skill-creator` so Codex keeps its bundled one |
 | Claude Code | `~/.claude` | Rule `rules/oma-dotfile.md`, Gotify plugin, WakaTime plugin, links to shared skills; commit attribution off (see [Commit attribution](#commit-attribution)) |
 | Tokscale | Tokscale `settings.json` | Model aliases from `config/tokscale/model-aliases.json` |
-| Antigravity CLI | `~/.gemini/config` | Plugin `plugins/oma-dotfile` with the rules (`rules/AGENTS.md`) and a Gotify Stop hook (see [Antigravity CLI](#antigravity-cli)); an entry in `skills.json` that makes it read the shared skills (see [Skills](#skills)) |
+| Antigravity CLI | `~/.gemini/config` | Plugin `plugins/oma-dotfile` with the rules (`rules/AGENTS.md`) and a Gotify Stop hook (see [Antigravity CLI](#antigravity-cli)); an entry in `skills.json` that makes it read the shared skills (see [Skills](#skills)); `queuedMessages` in `~/.gemini/antigravity-cli/settings.json` |
 | Herdr | Managed by `herdr` | GitHub plugins (`heeler`, `gavintomlins.herdr-oh-my-agent`); see [Herdr plugins](#herdr-plugins) |
 | Skills | `~/.agents/skills` | See [Skills](#skills) |
 
@@ -178,6 +178,10 @@ in effect across reinstalls.
   `scripts\gotify-notify.cmd`, which holds that path in ASCII: letters outside ASCII are
   written through `%USERPROFILE%`, `%LOCALAPPDATA%` and the like. A path outside those dirs
   with such letters gets no hook, with a warning.
+- A message typed while agy is working goes to the agent at once and steers the running turn,
+  instead of waiting for the turn to end: the installer sets `"queuedMessages": "send-immediately"`
+  in `~/.gemini/antigravity-cli/settings.json` and keeps the rest of that file. `alt+m` sends one
+  message the other way, queued. Choosing `Queue` in `/config` lasts until the next install.
 - Skills are not in the plugin: `skills.json` points agy at `~/.agents/skills`.
 - No WakaTime: agy has no WakaTime integration.
 

@@ -19,6 +19,7 @@ class AgyPluginTests(TestCase):
         self.ctx = make_context(self.home, found=("agy",), python="/opt/py 3/bin/python3")
         self.agent = AGENTS["agy"]
         self.plugin = self.home / ".gemini" / "config" / "plugins" / "oma-dotfile"
+        self.settings = self.home / ".gemini" / "antigravity-cli" / "settings.json"
         self.enterContext(patch.object(agy, "WINDOWS", False))
 
     def hook(self) -> dict[str, object]:
@@ -46,7 +47,19 @@ class AgyPluginTests(TestCase):
         printed = len(self.console.lines)
         self.agent.run(self.ctx)
         self.assertEqual(len(self.console.lines), printed)
-        self.assertEqual(self.ctx.files.changed, [self.plugin])
+        self.assertEqual(self.ctx.files.changed, [self.plugin, self.settings])
+
+    def test_messages_sent_mid_turn_steer_the_agent(self):
+        self.agent.run(self.ctx)
+        self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8")),
+                         {"queuedMessages": "send-immediately"})
+
+    def test_other_cli_settings_are_kept_and_queue_mode_is_overridden(self):
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text(json.dumps({"model": "mine", "queuedMessages": "queue"}), encoding="utf-8")
+        self.agent.run(self.ctx)
+        self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8")),
+                         {"model": "mine", "queuedMessages": "send-immediately"})
 
     def test_whatever_else_is_in_the_plugin_dir_goes(self):
         stale = self.plugin / "rules" / "OLD.md"

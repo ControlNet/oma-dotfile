@@ -60,7 +60,7 @@ omadotfile/
     omp.py                 config, AGENTS.md, extensions, models.yml
     codex.py               AGENTS.md, notifier, config.toml
     claude.py              rules, plugins, attribution setting, commit-msg hook
-    agy.py                 plugins/oma-dotfile (rules, Gotify Stop hook), skills.json entry
+    agy.py                 plugins/oma-dotfile (rules, Gotify Stop hook), skills.json entry, CLI settings.json keys
     tokscale.py            model aliases
     herdr.py               Herdr GitHub plugins, OpenCode loader for herdr-oh-my-agent
   features/                steps that span several agents

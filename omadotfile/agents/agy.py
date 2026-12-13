@@ -1,4 +1,5 @@
-"""Antigravity CLI (agy): one plugin with the shared rules and a Gotify Stop hook.
+"""Antigravity CLI (agy): one plugin with the shared rules and a Gotify Stop hook, and the
+managed keys of its CLI settings.
 
 agy loads every plugin under ~/.gemini/config/plugins/, and a plugin brings rules
 (rules/AGENTS.md) and hooks (hooks.json at its root). The installer owns that one dir and
@@ -15,12 +16,13 @@ import shutil
 from omadotfile.agents.base import Agent
 from omadotfile.agents.claude import sh_quoted
 from omadotfile.console import success
-from omadotfile.constants import AGY_NOTIFY_SCRIPT, AGY_NOTIFY_WRAPPER, AGY_PLUGIN_DIR, AGY_PLUGIN_RULES, SHARED_RULES
+from omadotfile.constants import (AGY_CLI_SETTINGS, AGY_CLI_SETTINGS_FILE, AGY_NOTIFY_SCRIPT, AGY_NOTIFY_WRAPPER,
+                                  AGY_PLUGIN_DIR, AGY_PLUGIN_RULES, SHARED_RULES)
 from omadotfile.context import Context
 from omadotfile.core.codec import JSON, JsonObject
 from omadotfile.core.errors import warns_on
-from omadotfile.core.files import IGNORED_NAMES
-from omadotfile.inject import env_of, python_of, uses, work_of
+from omadotfile.core.files import IGNORED_NAMES, Files
+from omadotfile.inject import env_of, files_of, python_of, uses, work_of
 
 WINDOWS = os.name == "nt"
 
@@ -112,6 +114,17 @@ def stage_plugin(work: Path, python: str, env: Mapping[str, str], /, repo: Path)
     return staged
 
 
+def with_cli_settings(settings: JsonObject) -> JsonObject:
+    """The CLI's settings with the managed keys set over the user's."""
+    return {**settings, **AGY_CLI_SETTINGS}
+
+
+@uses(files_of)
+@warns_on(OSError, ValueError, message="Failed to update {dst} ({error}: {reason}); leaving it unchanged")
+def write_cli_settings(files: Files, /, dst: Path) -> bool:
+    return files.update(dst, JSON, with_cli_settings)
+
+
 class Antigravity(Agent, key="agy", label="Antigravity CLI", executable="agy"):
     creates_dir = False  # replace_tree makes the plugin dir
 
@@ -131,3 +144,6 @@ class Antigravity(Agent, key="agy", label="Antigravity CLI", executable="agy"):
         if staged is not None and ctx.files.replace_tree(staged, target) and not ctx.files.dry_run:
             hook = ", Gotify Stop hook" if (staged / "hooks.json").is_file() else ""
             success(f"Installed Antigravity CLI plugin: {target} ({AGY_PLUGIN_RULES}{hook})")
+        settings = ctx.dirs[self.key].parent / AGY_CLI_SETTINGS_FILE
+        if write_cli_settings(ctx, settings) and not ctx.files.dry_run:
+            success(f"Set {', '.join(AGY_CLI_SETTINGS)} in {settings}")

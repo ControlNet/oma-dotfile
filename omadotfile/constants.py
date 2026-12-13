@@ -84,6 +84,11 @@ AGY_PLUGIN_DIR = "config/agy/plugins/oma-dotfile"
 AGY_PLUGIN_RULES = "rules/AGENTS.md"
 AGY_NOTIFY_SCRIPT = "scripts/gotify-notify.py"  # relative to the plugin dir, where agy runs hooks
 AGY_NOTIFY_WRAPPER = "scripts/gotify-notify.cmd"  # Windows only, written when installed
+# The CLI's own settings, in ~/.gemini beside its config dir. These keys are set on every run;
+# the rest of the file is the user's. A message typed while agy works steers the running turn
+# instead of waiting for the turn to end (`Queued Messages` in /config; alt+m sends the other way).
+AGY_CLI_SETTINGS_FILE = "antigravity-cli/settings.json"
+AGY_CLI_SETTINGS = {"queuedMessages": "send-immediately"}
 
 TOKSCALE_MODEL_ALIASES = "config/tokscale/model-aliases.json"
 
