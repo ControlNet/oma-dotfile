@@ -61,10 +61,10 @@ before taking over.
 
 Keep one shared record per project that every agent can read, in `<project root>/.omo/project/`
 unless the profile names another place, and never in a worker's copy. Workers do not edit the
-record; they report to you. The record is private: never commit it, and make sure it is ignored
-before you write it, with a local ignore where the repository is not the user's. Link to any
-tracker or project files instead of copying them. Lay each file out to suit the project; only the
-lines quoted below keep a fixed form, so that another agent can take over.
+record; they report to you. The record is private: never commit it, and add it to `.gitignore`
+before you write it. Link to any tracker or project files instead of copying them. Lay each file
+out to suit the project; only the lines quoted below keep a fixed form, so that another agent can
+take over.
 
 - `profile.md` describes how this project works. Draft it at the first takeover from what you can
   infer and re-check it at each takeover. It is your understanding of the project, not permission;
