@@ -44,6 +44,17 @@ Usage:
 The stop condition lives in the skill, which tells the agent to end with `stop condition met`, so
 the goal text only needs extra limits such as a path or a round cap.
 
+## The exception: project-manager
+
+`project-manager` sets both flags: `disable-model-invocation: true` in SKILL.md and
+`agents/openai.yaml` with `allow_implicit_invocation: false`. The skill changes the agent's role for
+the rest of the session, and the user decided in December 2026 that an agent must never start it on
+its own. A description line leaves that choice to the model; the flags do not.
+
+The cost is the goal-mode problem described above: Codex does not list the skill, so a goal that
+names it may never load it. To run it under a goal, call the skill in a normal message first, then
+set `/goal` with only the stop condition. This two-step use has not been run live.
+
 ## Verified on 2026-11-25
 
 These live runs are not to be repeated: each spends real agent quota and time (the agy run took
