@@ -63,17 +63,20 @@ Keep one shared record per project that every agent can read, in `<project root>
 unless the profile names another place, and never in a worker's copy. Workers do not edit the
 record; they report to you. The record is private: never commit it, and make sure it is ignored
 before you write it, with a local ignore where the repository is not the user's. Link to any
-tracker or project files instead of copying them. Templates are in
-[references/project-record.md](references/project-record.md).
+tracker or project files instead of copying them. Lay each file out to suit the project; only the
+lines quoted below keep a fixed form, so that another agent can take over.
 
 - `profile.md` describes how this project works. Draft it at the first takeover from what you can
-  infer, confirm it with the user, and re-check it at each takeover. It holds what differs between
-  projects (ownership and rules, what is public, tracking, how parallel work stays apart, proof of
-  done, people, resources, workers, record location).
-- `status.md` shows where things stand: the current manager, the goal, active work, items waiting
-  on the user, and next steps. Update it when state changes and before context may be lost.
-- `decisions.md` is an append-only log of the user's rulings, keeping their own words and where
-  they were said.
+  infer, confirm it with the user, and re-check it at each takeover. It opens with `Status: draft`
+  or `Status: confirmed by the user on YYYY-MM-DD`. It holds what differs between projects
+  (ownership and rules, what is public, tracking, how parallel work stays apart, proof of done,
+  people, resources, workers, record location).
+- `status.md` shows where things stand: the goal, active work, items waiting on the user, and next
+  steps. It opens with `Manager: <agent and session> since YYYY-MM-DD. Updated YYYY-MM-DD.` Update
+  it when state changes and before context may be lost.
+- `decisions.md` is an append-only log of the user's rulings. Number and date each entry, quote
+  the user's words and where they were said, and mark a replaced entry `superseded by #N` instead
+  of editing it.
 
 ## Helper script
 
