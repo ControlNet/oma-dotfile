@@ -3,6 +3,8 @@ __pycache__/
 .sisyphus/
 # OMO runtime state; keep .omo/knowledges, .omo/notepads, and .omo/plans trackable.
 .omo/boulder.json
+# project-manager record: private, per machine
+.omo/project/
 .omo/run-continuation/
 .omo/senpi-task/
 .omo/thread-tools/
