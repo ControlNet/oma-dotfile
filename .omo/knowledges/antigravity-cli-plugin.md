@@ -43,6 +43,18 @@ are in `antigravity-cli-skills.md`. Local reference: the built-in skill
   `tool_calls`. It cuts long fields at about 4 KB and lists them in `truncated_fields`;
   `transcript_full.jsonl` beside it has them whole.
 
+## Subagents run the Stop hook too
+
+Seen with agy 1.5.31: agy runs a plugin's Stop hook each time one of its own built-in
+subagents finishes, not only when the main conversation ends a turn. Subagents run inside the
+same agy process, so an environment switch such as `GOTIFY_NOTIFY=0` cannot tell them apart,
+and the Stop payload has no parent field. A conversation that spawns a subagent writes
+`~/.gemini/antigravity-cli/brain/<parent id>/.system_generated/subagents/<subagent id>.json`
+(`conversationId`, `subagentDescriptor`, `state`, `spawnStepIndex`, `workspaceUris`); the
+subagent's own brain dir is `brain/<subagent id>/` like any other. So the notifier treats a
+Stop as a subagent's when `brain/*/.system_generated/subagents/<conversationId>.json` exists,
+with the brain dir taken as the fourth parent of `transcriptPath`, and sends nothing for it.
+
 ## Windows
 
 Not seen with a real agy: how it quotes the command for `cmd /c`. So the installed command is

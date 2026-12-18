@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -29,6 +30,7 @@ MAX_TRANSCRIPT_BYTES = 1024 * 1024  # read from the end; the last turn is all th
 # Termination reasons worth a message besides a finished turn (ERROR has its own text).
 EARLY_STOPS = {"MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED"}
 USER_AGENT = "AntigravityGotifyNotify/1.0"
+CONVERSATION_ID = re.compile(r"[\w-]+", re.ASCII)  # nothing a glob would expand
 
 
 def env(name: str, default: str = "") -> str:
@@ -170,6 +172,24 @@ def event_message(payload: dict[str, object]) -> tuple[str, str] | None:
     if reason in EARLY_STOPS and env_bool("AGY_NOTIFY_ERROR", True):
         return f"Stopped: {reason}", ""
     return None
+
+
+def is_subagent(payload: dict[str, object]) -> bool:
+    """Whether the Stop is from one of agy's own subagents, which run hooks too.
+
+    The payload has no parent field, but a conversation that spawns a subagent records it at
+    brain/<parent>/.system_generated/subagents/<subagent>.json, and transcriptPath is
+    brain/<id>/.system_generated/logs/transcript.jsonl.
+    """
+    conversation = payload.get("conversationId")
+    transcript = payload.get("transcriptPath")
+    if not isinstance(conversation, str) or not CONVERSATION_ID.fullmatch(conversation) \
+            or not isinstance(transcript, str) or not transcript:
+        return False
+    parents = Path(transcript).parents
+    if len(parents) < 4:
+        return False
+    return any(parents[3].glob(f"*/.system_generated/subagents/{conversation}.json"))
 
 
 def project(payload: dict[str, object]) -> str:
@@ -357,7 +377,10 @@ def main(arguments: list[str] | None = None) -> int:
         payload = read_payload(raw)
         if payload is not None and env_bool("GOTIFY_NOTIFY", True) \
                 and event_message(payload) is not None and gotify_config() is not None:
-            spawn_worker(raw)
+            if is_subagent(payload):
+                log("skip", "subagent")
+            else:
+                spawn_worker(raw)
     except Exception as error:  # the hook must never fail the turn
         log("hook_error", type(error).__name__)
     return 0

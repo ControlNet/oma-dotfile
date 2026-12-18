@@ -164,6 +164,54 @@ class HookTests(NotifierTestCase):
                 self.assertEqual(self.run_hook(raw), "{}\n")
                 spawn.assert_not_called()
 
+    def brain_with_a_subagent(self):
+        """agy's brain dir: a main conversation that spawned a subagent, and one on its own."""
+        brain = self.tmp / "brain"
+        transcripts = {}
+        for conversation in ("main-conversation", "subagent-conversation", "lone-conversation"):
+            transcripts[conversation] = write_transcript(
+                brain / conversation / ".system_generated" / "logs", [
+                    row(0, "USER_EXPLICIT", "USER_INPUT", content="go"),
+                    row(1, "MODEL", "PLANNER_RESPONSE", content="Done."),
+                ])
+        record = brain / "main-conversation" / ".system_generated" / "subagents" / "subagent-conversation.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({
+            "conversationId": "subagent-conversation",
+            "subagentDescriptor": {"typeName": "self", "role": "synthetic"},
+            "state": "SUBAGENT_STATE_ALIVE",
+        }), encoding="utf-8")
+        return transcripts
+
+    def test_nothing_is_spawned_when_a_subagent_finishes(self):
+        # agy runs plugin Stop hooks for its own subagents too, in the same process.
+        transcripts = self.brain_with_a_subagent()
+        raw = json.dumps(self.stop(conversationId="subagent-conversation",
+                                   transcriptPath=str(transcripts["subagent-conversation"]))).encode()
+        with patch.object(notify, "spawn_worker") as spawn:
+            self.assertEqual(self.run_hook(raw), "{}\n")
+        spawn.assert_not_called()
+        log = (self.tmp / "data" / "gotify-notify.log").read_text(encoding="utf-8")
+        self.assertIn("skip subagent", log)
+
+    def test_the_main_conversation_still_notifies(self):
+        transcripts = self.brain_with_a_subagent()
+        for conversation in ("main-conversation", "lone-conversation"):
+            raw = json.dumps(self.stop(conversationId=conversation,
+                                       transcriptPath=str(transcripts[conversation]))).encode()
+            with self.subTest(conversation=conversation), patch.object(notify, "spawn_worker") as spawn:
+                self.assertEqual(self.run_hook(raw), "{}\n")
+                spawn.assert_called_once_with(raw)
+
+    def test_an_odd_conversation_id_is_not_globbed(self):
+        transcripts = self.brain_with_a_subagent()
+        for conversation in ("*", "subagent-*", "[s]ubagent-conversation", "../main-conversation", "", None):
+            raw = json.dumps(self.stop(conversationId=conversation,
+                                       transcriptPath=str(transcripts["main-conversation"]))).encode()
+            with self.subTest(conversation=conversation), patch.object(notify, "spawn_worker") as spawn:
+                self.run_hook(raw)
+                spawn.assert_called_once_with(raw)
+
     def test_the_worker_posts_the_message(self):
         with patch.object(notify, "post_json", return_value={}) as post:
             self.run_hook(json.dumps(self.stop()).encode(), "--worker")

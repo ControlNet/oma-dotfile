@@ -171,9 +171,9 @@ in effect across reinstalls.
 
 - The rules are `config/_AGENTS.md`, as for the other agents.
 - When a turn ends, the Stop hook sends the last response to Gotify (an error or an early stop
-  is sent too; a cancelled turn is not). agy waits for its hooks, so the hook returns at once
-  and a background process sends the message. `AGY_NOTIFY_COMPLETE=false` and
-  `AGY_NOTIFY_ERROR=false` turn either kind off.
+  is sent too; a cancelled turn is not, and neither is the end of one of agy's own subagents).
+  agy waits for its hooks, so the hook returns at once and a background process sends the
+  message. `AGY_NOTIFY_COMPLETE=false` and `AGY_NOTIFY_ERROR=false` turn either kind off.
 - The hook runs the Python that ran the installer by its absolute path. On Windows the hook is
   `scripts\gotify-notify.cmd`, which holds that path in ASCII: letters outside ASCII are
   written through `%USERPROFILE%`, `%LOCALAPPDATA%` and the like. A path outside those dirs
