@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -363,17 +364,26 @@ def main_chain_entry(line: bytes) -> dict[str, object] | None:
     return entry if isinstance(entry, dict) and entry.get("isSidechain") is not True else None
 
 
-def goal_status(line: bytes) -> dict[str, object] | None:
+def entry_time(value: object) -> float | None:
+    """Seconds since the epoch for an ISO 8601 timestamp that names its offset."""
+    if not isinstance(value, str):
+        return None
+    # Python 3.10's fromisoformat does not accept a trailing "Z".
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return moment.timestamp() if moment.tzinfo is not None else None
+
+
+def goal_status(line: bytes) -> tuple[dict[str, object], float | None] | None:
+    """A main-chain goal_status attachment and the time its entry was written."""
     entry = main_chain_entry(line) if b'"goal_status"' in line else None
     attachment = entry.get("attachment") if entry else None
-    if isinstance(attachment, dict) and attachment.get("type") == "goal_status":
-        return attachment
+    if entry and isinstance(attachment, dict) and attachment.get("type") == "goal_status":
+        return attachment, entry_time(entry.get("timestamp"))
     return None
-
-
-def is_reply(line: bytes) -> bool:
-    entry = main_chain_entry(line) if b'"assistant"' in line else None
-    return entry is not None and entry.get("type") == "assistant"
 
 
 def goal_active(status: dict[str, object]) -> bool:
@@ -381,50 +391,42 @@ def goal_active(status: dict[str, object]) -> bool:
     return status.get("met") is False and not status.get("failed")
 
 
-def active_goal_offset(path: Path) -> int | None:
-    """Offset just past the last main-chain reply when a /goal was active during it."""
-    tail_start = max(0, path.stat().st_size - TRANSCRIPT_TAIL_BYTES)
-    data = read_from(path, tail_start)
-    if b'"goal_status"' not in data:
-        return None
+def read_goal_statuses(path: Path, offset: int) -> tuple[list[tuple[dict[str, object], float | None]], int]:
+    """Goal statuses in the complete lines from offset on, and the offset just past them."""
     # A tail read starts inside a line; that piece fails to parse and is skipped.
-    lines = complete_lines(data, tail_start)
-    last = next((index for index in range(len(lines) - 1, -1, -1) if is_reply(lines[index][0])), None)
-    if last is None:
-        return None
-    status = next(filter(None, (goal_status(line) for line, _ in reversed(lines[:last]))), None)
-    return lines[last][1] if status is not None and goal_active(status) else None
+    lines = complete_lines(read_from(path, offset), offset)
+    statuses = [status for status in (goal_status(line) for line, _ in lines) if status]
+    return statuses, lines[-1][1] if lines else offset
 
 
-def goal_verdict(path: Path, offset: int) -> dict[str, object] | None:
-    for line, _ in complete_lines(read_from(path, offset), offset):
-        status = goal_status(line)
-        if status is not None and not status.get("sentinel"):
-            return status
-    return None
-
-
-def goal_continues(payload: dict[str, object]) -> bool:
+def goal_continues(payload: dict[str, object], started: float) -> bool:
     """True when /goal judged this stop "not met", so Claude goes on working.
 
-    Claude Code writes the verdict a few seconds after Stop, so wait for it. Any read
-    error, or no verdict in time, counts as a real stop.
+    This stop's verdict is the first one written after the hook started: the previous
+    verdict comes before this stop's reply, and the new one needs a model call after it.
+    Claude Code may write entries to the file later than their timestamps, so the
+    timestamps, not the file order, decide. Any read error, or no verdict in time,
+    counts as a real stop.
     """
     transcript = payload.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
         return False
     path = Path(transcript).expanduser()
     try:
-        offset = active_goal_offset(path)
-        if offset is None:
+        statuses, offset = read_goal_statuses(path, max(0, path.stat().st_size - TRANSCRIPT_TAIL_BYTES))
+        if not statuses or not goal_active(statuses[-1][0]):
             return False
         polls = math.ceil(GOAL_VERDICT_TIMEOUT_SEC / GOAL_VERDICT_POLL_SEC)
         for poll in range(polls + 1):
-            verdict = goal_verdict(path, offset)
+            verdict = next((
+                status for status, written in statuses
+                if not status.get("sentinel") and written is not None and written > started
+            ), None)
             if verdict is not None:
                 return goal_active(verdict)
             if poll < polls:
                 time.sleep(GOAL_VERDICT_POLL_SEC)
+                statuses, offset = read_goal_statuses(path, offset)
     except OSError:
         pass
     return False
@@ -506,6 +508,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--dry-run", action="store_true")
     options, _ = parser.parse_known_args(arguments)
+    started = time.time()
     if not env_bool("GOTIFY_NOTIFY", True):
         return 0
     try:
@@ -527,7 +530,7 @@ def main(arguments: list[str] | None = None) -> int:
     if gotify_config() is None:
         log("skip", "missing_gotify_config")
         return 0
-    if payload.get("hook_event_name") == "Stop" and goal_continues(payload):
+    if payload.get("hook_event_name") == "Stop" and goal_continues(payload, started):
         log("skip", "goal_continuation")
         return 0
     window = dedup_window(payload.get("hook_event_name"))

@@ -1,5 +1,6 @@
 """Synthetic Claude events and credentials; network calls are mocked in all tests."""
 
+from datetime import datetime, timezone
 import http.server
 import importlib.util
 import io
@@ -266,18 +267,48 @@ def entry(kind, sidechain=False, **fields):
     return {"type": kind, "isSidechain": sidechain, "uuid": f"synthetic-{kind}", **fields}
 
 
-def reply(text="Synthetic reply.", sidechain=False):
-    return entry("assistant", sidechain, message={"role": "assistant", "content": [{"type": "text", "text": text}]})
+# The hook starts handling the Stop at this time; transcript timestamps are set around it.
+STARTED = datetime(2026, 12, 18, 15, 16, 34, tzinfo=timezone.utc).timestamp()
 
 
-def goal(sidechain=False, **status):
-    return entry("attachment", sidechain, attachment={"type": "goal_status", **status})
+def at(seconds):
+    """An entry timestamp `seconds` after the hook started, as Claude Code writes it."""
+    moment = datetime.fromtimestamp(STARTED + seconds, timezone.utc)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-SENTINEL = goal(met=False, sentinel=True, condition="synthetic condition")
-NOT_MET = goal(met=False, condition="synthetic condition", reason="synthetic: not yet")
-MET = goal(met=True, iterations=3, durationMs=1000, tokens=10)
-GAVE_UP = goal(met=False, failed=True, iterations=20, durationMs=1000, tokens=10)
+def reply(text="Synthetic reply.", sidechain=False, when=-0.1):
+    return entry(
+        "assistant", sidechain, timestamp=at(when),
+        message={"role": "assistant", "content": [{"type": "text", "text": text}]},
+    )
+
+
+def goal(when, sidechain=False, **status):
+    return entry("attachment", sidechain, timestamp=at(when), attachment={"type": "goal_status", **status})
+
+
+def not_met(when):
+    return goal(when, met=False, condition="synthetic condition", reason="synthetic: not yet")
+
+
+def met(when):
+    return goal(when, met=True, iterations=3, durationMs=1000, tokens=10)
+
+
+def gave_up(when):
+    return goal(when, met=False, failed=True, iterations=20, durationMs=1000, tokens=10)
+
+
+def lines(*entries):
+    return b"".join(json.dumps(item).encode("utf-8") + b"\n" for item in entries)
+
+
+SENTINEL = goal(-600, met=False, sentinel=True, condition="synthetic condition")
+# The verdict on the previous stop, written before this stop's reply.
+OLD_NOT_MET = not_met(-7)
+# The verdict on this stop: the evaluator is a model call, so it lands after the hook starts.
+NOT_MET = not_met(2.7)
 # What follows a reply when /goal says "not met": the Stop hook's record, the goal's
 # continuation prompt, then the verdict and the stop summary.
 STOP_HOOKS = [entry("attachment", attachment={"type": "hook_success"})]
@@ -297,6 +328,7 @@ class GoalContinuationTests(TestCase):
         }, clear=True))
         self.post = self.enterContext(patch.object(notify, "post_json", return_value={}))
         self.summary = self.enterContext(patch.object(notify, "summarize", return_value=""))
+        self.enterContext(patch.object(notify.time, "time", return_value=STARTED))
         self.sleep = self.enterContext(patch.object(notify.time, "sleep"))
         self.enterContext(patch.object(notify, "GOAL_VERDICT_TIMEOUT_SEC", 3))
         self.enterContext(patch.object(notify, "GOAL_VERDICT_POLL_SEC", 1))
@@ -304,7 +336,7 @@ class GoalContinuationTests(TestCase):
 
     def write(self, *entries):
         with self.transcript.open("ab") as handle:
-            handle.write(b"".join(json.dumps(item).encode("utf-8") + b"\n" for item in entries))
+            handle.write(lines(*entries))
 
     def arrive_later(self, *chunks):
         """Append one chunk of raw bytes to the transcript at each sleep."""
@@ -336,6 +368,12 @@ class GoalContinuationTests(TestCase):
         self.assertIn("skip goal_continuation", self.log())
         self.assertFalse((Path(self.tmp) / "gotify-notify" / "state.sqlite3").exists())
 
+    def assert_sent_after_timeout(self):
+        self.post.assert_called_once()
+        self.assertNotIn("goal_continuation", self.log())
+        self.assertEqual(self.sleep.call_count, 3)
+        self.assertEqual({call.args for call in self.sleep.call_args_list}, {(1,)})
+
     def test_without_goal_sends_at_once(self):
         self.write(reply("Earlier."), *STOP_HOOKS, reply())
         self.stop()
@@ -343,27 +381,27 @@ class GoalContinuationTests(TestCase):
         self.sleep.assert_not_called()
 
     def test_after_goal_ended_sends_at_once(self):
-        for ended in (MET, GAVE_UP):
+        for ended in (met(-30), gave_up(-30)):
             with self.subTest(ended=ended["attachment"]):
                 self.post.reset_mock()
                 self.transcript.unlink(missing_ok=True)
-                self.write(SENTINEL, reply("Goal turn."), *STOP_HOOKS, ended, STOP_SUMMARY, reply())
+                self.write(SENTINEL, reply("Goal turn.", when=-33), *STOP_HOOKS, ended, STOP_SUMMARY, reply())
                 self.stop(prompt_id=json.dumps(ended))
                 self.post.assert_called_once()
         self.sleep.assert_not_called()
 
     def test_not_met_verdict_after_the_stop_skips_notification(self):
         self.write(SENTINEL, reply(), *STOP_HOOKS)
-        verdict = json.dumps(NOT_MET).encode("utf-8")
+        verdict = lines(NOT_MET)
         # The verdict line is half written at the first poll.
-        self.arrive_later(json.dumps(CONTINUE).encode("utf-8") + b"\n" + verdict[:20], verdict[20:] + b"\n")
+        self.arrive_later(lines(CONTINUE) + verdict[:20], verdict[20:])
         self.stop()
         self.assert_skipped()
         self.assertEqual(self.sleep.call_count, 2)
 
     def test_later_interim_stop_is_skipped_too(self):
-        self.write(SENTINEL, reply("First."), *STOP_HOOKS, CONTINUE, NOT_MET, STOP_SUMMARY, reply())
-        self.arrive_later(b"".join(json.dumps(item).encode("utf-8") + b"\n" for item in (CONTINUE, NOT_MET)))
+        self.write(SENTINEL, reply("First.", when=-9), *STOP_HOOKS, CONTINUE, OLD_NOT_MET, STOP_SUMMARY, reply())
+        self.arrive_later(lines(CONTINUE, NOT_MET))
         self.stop()
         self.assert_skipped()
 
@@ -373,33 +411,93 @@ class GoalContinuationTests(TestCase):
         self.assert_skipped()
         self.sleep.assert_not_called()
 
+    def test_previous_verdict_is_not_this_stops_verdict(self):
+        # Already in the file when the hook reads.
+        self.write(SENTINEL, reply("First.", when=-9), *STOP_HOOKS, CONTINUE, OLD_NOT_MET, STOP_SUMMARY)
+        self.stop()
+        self.assert_sent_after_timeout()
+        # Flushed only after the hook started reading.
+        self.post.reset_mock()
+        self.sleep.reset_mock()
+        self.transcript.unlink()
+        self.write(SENTINEL)
+        self.arrive_later(lines(reply("First.", when=-9), CONTINUE, OLD_NOT_MET))
+        self.stop(prompt_id="late-flush")
+        self.assert_sent_after_timeout()
+
     def test_goal_met_or_given_up_sends(self):
-        for ended in (MET, GAVE_UP):
+        for ended in (met(2.7), gave_up(2.7)):
             with self.subTest(ended=ended["attachment"]):
                 self.post.reset_mock()
                 self.transcript.unlink(missing_ok=True)
                 self.write(SENTINEL, reply(), *STOP_HOOKS)
-                self.arrive_later(json.dumps(ended).encode("utf-8") + b"\n")
+                self.arrive_later(lines(ended))
                 self.stop(prompt_id=json.dumps(ended))
                 self.post.assert_called_once()
         self.assertNotIn("goal_continuation", self.log())
 
+    def test_final_stop_whose_reply_is_flushed_late_sends(self):
+        # A goal that gives up after two stops. When the hook for the second stop starts,
+        # the file ends with the first stop's "not met" verdict; the second stop's reply
+        # and its "gave up" verdict are appended while the hook waits.
+        def started_at(clock):
+            return (datetime.fromisoformat(f"2026-12-18T{clock}+00:00").timestamp() - STARTED)
+
+        self.write(
+            SENTINEL,
+            reply("First stop.", when=started_at("15:16:24.220")), *STOP_HOOKS,
+            {**CONTINUE, "timestamp": at(started_at("15:16:26.787"))},
+            not_met(started_at("15:16:26.788")), STOP_SUMMARY,
+        )
+        self.arrive_later(
+            lines(reply("Gave up.", when=started_at("15:16:33.980")),
+                  {**STOP_HOOKS[0], "timestamp": at(started_at("15:16:34.058"))}),
+            lines(gave_up(started_at("15:16:36.734")), STOP_SUMMARY),
+        )
+        self.stop(last_assistant_message="Gave up.")
+        self.post.assert_called_once()
+        self.assertNotIn("goal_continuation", self.log())
+        self.assertEqual(self.sleep.call_count, 2)
+
     def test_no_verdict_before_timeout_sends(self):
         # A sentinel re-arms the goal; it is not a verdict.
-        self.write(SENTINEL, reply(), *STOP_HOOKS, SENTINEL)
+        self.write(SENTINEL, reply(), *STOP_HOOKS, goal(1, met=False, sentinel=True))
         self.stop()
-        self.post.assert_called_once()
-        self.assertEqual(self.sleep.call_count, 3)
-        self.assertEqual({call.args for call in self.sleep.call_args_list}, {(1,)})
+        self.assert_sent_after_timeout()
+
+    def test_status_without_a_usable_timestamp_is_not_a_verdict(self):
+        for stamp in (None, "", "yesterday", 1797606996, "2026-12-18T15:16:36.734"):
+            with self.subTest(stamp=stamp):
+                self.post.reset_mock()
+                self.sleep.reset_mock()
+                self.transcript.unlink(missing_ok=True)
+                verdict = {**NOT_MET, "timestamp": stamp}
+                if stamp is None:
+                    del verdict["timestamp"]
+                self.write(SENTINEL, reply(), *STOP_HOOKS, CONTINUE, verdict)
+                self.stop(prompt_id=f"stamp-{stamp}")
+                self.assert_sent_after_timeout()
+
+    def test_timestamp_offsets_are_accepted(self):
+        for stamp in ("2026-12-18T15:16:36.734Z", "2026-12-18T15:16:36.734+00:00",
+                      "2026-12-18T23:16:36.734+08:00", "2026-12-18T15:16:36Z"):
+            with self.subTest(stamp=stamp):
+                self.post.reset_mock()
+                self.transcript.unlink(missing_ok=True)
+                self.write(SENTINEL, reply(), *STOP_HOOKS, CONTINUE, {**NOT_MET, "timestamp": stamp})
+                self.stop(prompt_id=stamp)
+                self.post.assert_not_called()
 
     def test_sidechain_entries_are_ignored(self):
-        # A subagent reply after the verdict is not the main agent's last reply.
-        self.write(SENTINEL, reply(), *STOP_HOOKS, CONTINUE, NOT_MET, reply("Subagent.", sidechain=True))
+        # A subagent's "not met" status is not the main agent's verdict.
+        self.write(SENTINEL, reply(), *STOP_HOOKS, not_met(2.7) | {"isSidechain": True})
         self.stop()
-        self.assert_skipped()
+        self.assert_sent_after_timeout()
         # A subagent's goal status does not start a goal for the main agent.
+        self.post.reset_mock()
+        self.sleep.reset_mock()
         self.transcript.unlink()
-        self.write(goal(sidechain=True, met=False, sentinel=True), reply())
+        self.write(goal(-600, sidechain=True, met=False, sentinel=True), reply())
         self.stop(prompt_id="sidechain-goal")
         self.post.assert_called_once()
         self.sleep.assert_not_called()
