@@ -393,10 +393,13 @@ def goal_active(status: dict[str, object]) -> bool:
 
 def read_goal_statuses(path: Path, offset: int) -> tuple[list[tuple[dict[str, object], float | None]], int]:
     """Goal statuses in the complete lines from offset on, and the offset just past them."""
+    data = read_from(path, offset)
+    end = offset + data.rfind(b"\n") + 1
+    if b'"goal_status"' not in data:
+        return [], end
     # A tail read starts inside a line; that piece fails to parse and is skipped.
-    lines = complete_lines(read_from(path, offset), offset)
-    statuses = [status for status in (goal_status(line) for line, _ in lines) if status]
-    return statuses, lines[-1][1] if lines else offset
+    lines = complete_lines(data, offset)
+    return [status for status in (goal_status(line) for line, _ in lines) if status], end
 
 
 def goal_continues(payload: dict[str, object], started: float) -> bool:
