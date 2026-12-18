@@ -262,6 +262,175 @@ class NotificationTests(TestCase):
 ORIGINAL_POST = notify.post_json
 
 
+def entry(kind, sidechain=False, **fields):
+    return {"type": kind, "isSidechain": sidechain, "uuid": f"synthetic-{kind}", **fields}
+
+
+def reply(text="Synthetic reply.", sidechain=False):
+    return entry("assistant", sidechain, message={"role": "assistant", "content": [{"type": "text", "text": text}]})
+
+
+def goal(sidechain=False, **status):
+    return entry("attachment", sidechain, attachment={"type": "goal_status", **status})
+
+
+SENTINEL = goal(met=False, sentinel=True, condition="synthetic condition")
+NOT_MET = goal(met=False, condition="synthetic condition", reason="synthetic: not yet")
+MET = goal(met=True, iterations=3, durationMs=1000, tokens=10)
+GAVE_UP = goal(met=False, failed=True, iterations=20, durationMs=1000, tokens=10)
+# What follows a reply when /goal says "not met": the Stop hook's record, the goal's
+# continuation prompt, then the verdict and the stop summary.
+STOP_HOOKS = [entry("attachment", attachment={"type": "hook_success"})]
+CONTINUE = entry("user", message={"role": "user", "content": "synthetic: keep working"})
+STOP_SUMMARY = entry("system", subtype="stop_hook_summary")
+
+
+class GoalContinuationTests(TestCase):
+    """Synthetic transcripts in the layout Claude Code writes while a /goal is active."""
+
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {
+            "CLAUDE_CONFIG_DIR": self.tmp,
+            "GOTIFY_URL": "https://gotify.invalid",
+            "GOTIFY_TOKEN_FOR_CLAUDE": "synthetic-test-only-not-a-credential",
+        }, clear=True))
+        self.post = self.enterContext(patch.object(notify, "post_json", return_value={}))
+        self.summary = self.enterContext(patch.object(notify, "summarize", return_value=""))
+        self.sleep = self.enterContext(patch.object(notify.time, "sleep"))
+        self.enterContext(patch.object(notify, "GOAL_VERDICT_TIMEOUT_SEC", 3))
+        self.enterContext(patch.object(notify, "GOAL_VERDICT_POLL_SEC", 1))
+        self.transcript = Path(self.tmp) / "synthetic-session.jsonl"
+
+    def write(self, *entries):
+        with self.transcript.open("ab") as handle:
+            handle.write(b"".join(json.dumps(item).encode("utf-8") + b"\n" for item in entries))
+
+    def arrive_later(self, *chunks):
+        """Append one chunk of raw bytes to the transcript at each sleep."""
+        pending = list(chunks)
+
+        def append(_seconds):
+            if pending:
+                with self.transcript.open("ab") as handle:
+                    handle.write(pending.pop(0))
+        self.sleep.side_effect = append
+
+    def stop(self, args=None, **fields):
+        payload = {
+            "hook_event_name": "Stop", "session_id": "synthetic-session",
+            "cwd": "/work/project", "transcript_path": str(self.transcript),
+            "last_assistant_message": "Synthetic reply.", **fields,
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        with patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")):
+            self.assertEqual(notify.main(args or []), 0)
+
+    def log(self):
+        path = Path(self.tmp) / "logs" / "gotify-notify.log"
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def assert_skipped(self):
+        self.post.assert_not_called()
+        self.summary.assert_not_called()
+        self.assertIn("skip goal_continuation", self.log())
+        self.assertFalse((Path(self.tmp) / "gotify-notify" / "state.sqlite3").exists())
+
+    def test_without_goal_sends_at_once(self):
+        self.write(reply("Earlier."), *STOP_HOOKS, reply())
+        self.stop()
+        self.post.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_after_goal_ended_sends_at_once(self):
+        for ended in (MET, GAVE_UP):
+            with self.subTest(ended=ended["attachment"]):
+                self.post.reset_mock()
+                self.transcript.unlink(missing_ok=True)
+                self.write(SENTINEL, reply("Goal turn."), *STOP_HOOKS, ended, STOP_SUMMARY, reply())
+                self.stop(prompt_id=json.dumps(ended))
+                self.post.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_not_met_verdict_after_the_stop_skips_notification(self):
+        self.write(SENTINEL, reply(), *STOP_HOOKS)
+        verdict = json.dumps(NOT_MET).encode("utf-8")
+        # The verdict line is half written at the first poll.
+        self.arrive_later(json.dumps(CONTINUE).encode("utf-8") + b"\n" + verdict[:20], verdict[20:] + b"\n")
+        self.stop()
+        self.assert_skipped()
+        self.assertEqual(self.sleep.call_count, 2)
+
+    def test_later_interim_stop_is_skipped_too(self):
+        self.write(SENTINEL, reply("First."), *STOP_HOOKS, CONTINUE, NOT_MET, STOP_SUMMARY, reply())
+        self.arrive_later(b"".join(json.dumps(item).encode("utf-8") + b"\n" for item in (CONTINUE, NOT_MET)))
+        self.stop()
+        self.assert_skipped()
+
+    def test_verdict_already_written_when_hook_reads(self):
+        self.write(SENTINEL, reply(), *STOP_HOOKS, CONTINUE, NOT_MET, STOP_SUMMARY)
+        self.stop()
+        self.assert_skipped()
+        self.sleep.assert_not_called()
+
+    def test_goal_met_or_given_up_sends(self):
+        for ended in (MET, GAVE_UP):
+            with self.subTest(ended=ended["attachment"]):
+                self.post.reset_mock()
+                self.transcript.unlink(missing_ok=True)
+                self.write(SENTINEL, reply(), *STOP_HOOKS)
+                self.arrive_later(json.dumps(ended).encode("utf-8") + b"\n")
+                self.stop(prompt_id=json.dumps(ended))
+                self.post.assert_called_once()
+        self.assertNotIn("goal_continuation", self.log())
+
+    def test_no_verdict_before_timeout_sends(self):
+        # A sentinel re-arms the goal; it is not a verdict.
+        self.write(SENTINEL, reply(), *STOP_HOOKS, SENTINEL)
+        self.stop()
+        self.post.assert_called_once()
+        self.assertEqual(self.sleep.call_count, 3)
+        self.assertEqual({call.args for call in self.sleep.call_args_list}, {(1,)})
+
+    def test_sidechain_entries_are_ignored(self):
+        # A subagent reply after the verdict is not the main agent's last reply.
+        self.write(SENTINEL, reply(), *STOP_HOOKS, CONTINUE, NOT_MET, reply("Subagent.", sidechain=True))
+        self.stop()
+        self.assert_skipped()
+        # A subagent's goal status does not start a goal for the main agent.
+        self.transcript.unlink()
+        self.write(goal(sidechain=True, met=False, sentinel=True), reply())
+        self.stop(prompt_id="sidechain-goal")
+        self.post.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_missing_or_unreadable_transcript_sends(self):
+        for transcript in ("", str(Path(self.tmp) / "missing.jsonl"), self.tmp):
+            with self.subTest(transcript=transcript):
+                self.post.reset_mock()
+                self.stop(transcript_path=transcript, prompt_id=transcript)
+                self.post.assert_called_once()
+        self.post.reset_mock()
+        self.stop(prompt_id="no-path", transcript_path=None)
+        self.post.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_goal_scan_reads_only_the_tail(self):
+        self.write(SENTINEL, reply("Long turn."), entry("user", message={"content": "x" * 4096}), reply())
+        with patch.object(notify, "TRANSCRIPT_TAIL_BYTES", 2048):
+            self.stop()
+        self.post.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_dry_run_does_not_wait(self):
+        self.write(SENTINEL, reply(), *STOP_HOOKS)
+        out = io.BytesIO()
+        with patch.object(sys, "stdout", io.TextIOWrapper(out, encoding="utf-8")):
+            self.stop(["--dry-run"])
+            self.assertIn("Response finished", json.loads(out.getvalue().decode("utf-8"))["message"])
+        self.sleep.assert_not_called()
+
+
 class RedirectStandIn(http.server.ThreadingHTTPServer):
     def __init__(self):
         self.leaks: list[tuple[str, str, dict[str, str]]] = []

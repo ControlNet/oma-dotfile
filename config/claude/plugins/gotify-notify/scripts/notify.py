@@ -7,6 +7,7 @@ import argparse
 from contextlib import closing
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -25,6 +26,11 @@ DEFAULT_NOTIFICATION_DEDUP_WINDOW_SEC = 1
 DEFAULT_SUMMARIZER_TIMEOUT_SEC = 120
 MAX_LOG_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
+# A /goal verdict lands in the transcript a few seconds after Stop; one goal turn can
+# write tens of MB, so the tail must reach back to the status written before it.
+GOAL_VERDICT_TIMEOUT_SEC = 60
+GOAL_VERDICT_POLL_SEC = 0.5
+TRANSCRIPT_TAIL_BYTES = 32 * 1024 * 1024
 
 
 def env(name: str, default: str = "") -> str:
@@ -330,6 +336,100 @@ def has_pending_work(payload: dict[str, object]) -> bool:
     return bool(isinstance(tasks, list) and tasks) or bool(isinstance(crons, list) and crons)
 
 
+def read_from(path: Path, offset: int) -> bytes:
+    with path.open("rb") as handle:
+        handle.seek(offset)
+        return handle.read()
+
+
+def complete_lines(data: bytes, offset: int) -> list[tuple[bytes, int]]:
+    """Lines that end in a newline, each with the file offset just past it.
+
+    A line still being written has no newline yet and is left for the next read.
+    """
+    lines: list[tuple[bytes, int]] = []
+    start, end = 0, data.find(b"\n")
+    while end >= 0:
+        lines.append((data[start:end], offset + end + 1))
+        start, end = end + 1, data.find(b"\n", end + 1)
+    return lines
+
+
+def main_chain_entry(line: bytes) -> dict[str, object] | None:
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    return entry if isinstance(entry, dict) and entry.get("isSidechain") is not True else None
+
+
+def goal_status(line: bytes) -> dict[str, object] | None:
+    entry = main_chain_entry(line) if b'"goal_status"' in line else None
+    attachment = entry.get("attachment") if entry else None
+    if isinstance(attachment, dict) and attachment.get("type") == "goal_status":
+        return attachment
+    return None
+
+
+def is_reply(line: bytes) -> bool:
+    entry = main_chain_entry(line) if b'"assistant"' in line else None
+    return entry is not None and entry.get("type") == "assistant"
+
+
+def goal_active(status: dict[str, object]) -> bool:
+    """A sentinel (goal set) or a "not met" verdict; met or failed ends the goal."""
+    return status.get("met") is False and not status.get("failed")
+
+
+def active_goal_offset(path: Path) -> int | None:
+    """Offset just past the last main-chain reply when a /goal was active during it."""
+    tail_start = max(0, path.stat().st_size - TRANSCRIPT_TAIL_BYTES)
+    data = read_from(path, tail_start)
+    if b'"goal_status"' not in data:
+        return None
+    # A tail read starts inside a line; that piece fails to parse and is skipped.
+    lines = complete_lines(data, tail_start)
+    last = next((index for index in range(len(lines) - 1, -1, -1) if is_reply(lines[index][0])), None)
+    if last is None:
+        return None
+    status = next(filter(None, (goal_status(line) for line, _ in reversed(lines[:last]))), None)
+    return lines[last][1] if status is not None and goal_active(status) else None
+
+
+def goal_verdict(path: Path, offset: int) -> dict[str, object] | None:
+    for line, _ in complete_lines(read_from(path, offset), offset):
+        status = goal_status(line)
+        if status is not None and not status.get("sentinel"):
+            return status
+    return None
+
+
+def goal_continues(payload: dict[str, object]) -> bool:
+    """True when /goal judged this stop "not met", so Claude goes on working.
+
+    Claude Code writes the verdict a few seconds after Stop, so wait for it. Any read
+    error, or no verdict in time, counts as a real stop.
+    """
+    transcript = payload.get("transcript_path")
+    if not isinstance(transcript, str) or not transcript:
+        return False
+    path = Path(transcript).expanduser()
+    try:
+        offset = active_goal_offset(path)
+        if offset is None:
+            return False
+        polls = math.ceil(GOAL_VERDICT_TIMEOUT_SEC / GOAL_VERDICT_POLL_SEC)
+        for poll in range(polls + 1):
+            verdict = goal_verdict(path, offset)
+            if verdict is not None:
+                return goal_active(verdict)
+            if poll < polls:
+                time.sleep(GOAL_VERDICT_POLL_SEC)
+    except OSError:
+        pass
+    return False
+
+
 def event_message(payload: dict[str, object]) -> tuple[str, str] | None:
     event = payload.get("hook_event_name")
     if not isinstance(event, str):
@@ -426,6 +526,9 @@ def main(arguments: list[str] | None = None) -> int:
         return 0
     if gotify_config() is None:
         log("skip", "missing_gotify_config")
+        return 0
+    if payload.get("hook_event_name") == "Stop" and goal_continues(payload):
+        log("skip", "goal_continuation")
         return 0
     window = dedup_window(payload.get("hook_event_name"))
     key = dedup_key(payload, message)
