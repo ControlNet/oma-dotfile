@@ -203,6 +203,15 @@ class HookTests(NotifierTestCase):
                 self.assertEqual(self.run_hook(raw), "{}\n")
                 spawn.assert_called_once_with(raw)
 
+    def test_the_main_conversation_still_notifies_when_the_lookup_fails(self):
+        transcripts = self.brain_with_a_subagent()
+        raw = json.dumps(self.stop(conversationId="main-conversation",
+                                   transcriptPath=str(transcripts["main-conversation"]))).encode()
+        with patch.object(Path, "glob", side_effect=OSError("synthetic I/O error")), \
+             patch.object(notify, "spawn_worker") as spawn:
+            self.assertEqual(self.run_hook(raw), "{}\n")
+        spawn.assert_called_once_with(raw)
+
     def test_an_odd_conversation_id_is_not_globbed(self):
         transcripts = self.brain_with_a_subagent()
         for conversation in ("*", "subagent-*", "[s]ubagent-conversation", "../main-conversation", "", None):

@@ -179,7 +179,8 @@ def is_subagent(payload: dict[str, object]) -> bool:
 
     The payload has no parent field, but a conversation that spawns a subagent records it at
     brain/<parent>/.system_generated/subagents/<subagent>.json, and transcriptPath is
-    brain/<id>/.system_generated/logs/transcript.jsonl.
+    brain/<id>/.system_generated/logs/transcript.jsonl. If the brain dir cannot be
+    searched, the Stop counts as the main conversation's, so its reply still notifies.
     """
     conversation = payload.get("conversationId")
     transcript = payload.get("transcriptPath")
@@ -189,7 +190,10 @@ def is_subagent(payload: dict[str, object]) -> bool:
     parents = Path(transcript).parents
     if len(parents) < 4:
         return False
-    return any(parents[3].glob(f"*/.system_generated/subagents/{conversation}.json"))
+    try:
+        return any(parents[3].glob(f"*/.system_generated/subagents/{conversation}.json"))
+    except OSError:
+        return False
 
 
 def project(payload: dict[str, object]) -> str:
