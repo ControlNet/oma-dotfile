@@ -343,23 +343,24 @@ def read_from(path: Path, offset: int) -> bytes:
         return handle.read()
 
 
-def complete_lines(data: bytes, offset: int) -> list[tuple[bytes, int]]:
-    """Lines that end in a newline, each with the file offset just past it.
+def read_lines(path: Path, offset: int, partial: bytes) -> tuple[bytes, int, bytes]:
+    """The complete lines written from offset on, the offset past the bytes read, and the
+    unfinished last line.
 
-    A line still being written has no newline yet and is left for the next read.
+    A line still being written has no newline yet; its bytes are kept here and completed
+    by the next read, so they are read from the file only once.
     """
-    lines: list[tuple[bytes, int]] = []
-    start, end = 0, data.find(b"\n")
-    while end >= 0:
-        lines.append((data[start:end], offset + end + 1))
-        start, end = end + 1, data.find(b"\n", end + 1)
-    return lines
+    data = read_from(path, offset)
+    offset += len(data)
+    data = partial + data
+    end = data.rfind(b"\n") + 1
+    return data[:end], offset, data[end:]
 
 
 def main_chain_entry(line: bytes) -> dict[str, object] | None:
     try:
         entry = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return entry if isinstance(entry, dict) and entry.get("isSidechain") is not True else None
 
@@ -377,60 +378,88 @@ def entry_time(value: object) -> float | None:
     return moment.timestamp() if moment.tzinfo is not None else None
 
 
-def goal_status(line: bytes) -> tuple[dict[str, object], float | None] | None:
-    """A main-chain goal_status attachment and the time its entry was written."""
-    entry = main_chain_entry(line) if b'"goal_status"' in line else None
-    attachment = entry.get("attachment") if entry else None
-    if entry and isinstance(attachment, dict) and attachment.get("type") == "goal_status":
-        return attachment, entry_time(entry.get("timestamp"))
-    return None
+def stop_events(data: bytes) -> list[tuple[dict[str, object] | None, float | None]]:
+    """Main-chain goal statuses and stop summaries in data's lines, in file order.
+
+    Each is the goal_status attachment (None for a stop_hook_summary) and the time its
+    entry was written. A tail read starts inside a line; that piece fails to parse and is
+    skipped, like any other line that does not parse.
+    """
+    events: list[tuple[dict[str, object] | None, float | None]] = []
+    for line in data.split(b"\n"):
+        if b'"goal_status"' not in line and b'"stop_hook_summary"' not in line:
+            continue
+        entry = main_chain_entry(line)
+        if entry is None:
+            continue
+        attachment = entry.get("attachment")
+        if isinstance(attachment, dict) and attachment.get("type") == "goal_status":
+            events.append((attachment, entry_time(entry.get("timestamp"))))
+        elif entry.get("type") == "system" and entry.get("subtype") == "stop_hook_summary":
+            events.append((None, entry_time(entry.get("timestamp"))))
+    return events
 
 
-def goal_active(status: dict[str, object]) -> bool:
+def goal_active(status: dict[str, object] | None) -> bool:
     """A sentinel (goal set) or a "not met" verdict; met or failed ends the goal."""
-    return status.get("met") is False and not status.get("failed")
+    return status is not None and status.get("met") is False and not status.get("failed")
 
 
-def read_goal_statuses(path: Path, offset: int) -> tuple[list[tuple[dict[str, object], float | None]], int]:
-    """Goal statuses in the complete lines from offset on, and the offset just past them."""
-    data = read_from(path, offset)
-    end = offset + data.rfind(b"\n") + 1
-    if b'"goal_status"' not in data:
-        return [], end
-    # A tail read starts inside a line; that piece fails to parse and is skipped.
-    lines = complete_lines(data, offset)
-    return [status for status in (goal_status(line) for line, _ in lines) if status], end
+def latest_status(events: list[tuple[dict[str, object] | None, float | None]]) -> dict[str, object] | None:
+    """The goal status written last, by timestamp; one without a timestamp goes by file order."""
+    latest, latest_time = None, None
+    for status, written in events:
+        if status is not None and (written is None or latest_time is None or written >= latest_time):
+            latest, latest_time = status, written
+    return latest
+
+
+def stop_decision(events: list[tuple[dict[str, object] | None, float | None]], started: float) -> bool | None:
+    """Whether this stop continues, decided by the first event written after the hook started.
+
+    A "not met" verdict continues the goal. Met, failed, a new goal (sentinel), or this
+    stop's summary with no verdict before it is a real stop. None: nothing from this stop yet.
+    """
+    for status, written in events:
+        if written is not None and written > started:
+            return status is not None and not status.get("sentinel") and goal_active(status)
+    return None
 
 
 def goal_continues(payload: dict[str, object], started: float) -> bool:
     """True when /goal judged this stop "not met", so Claude goes on working.
 
-    This stop's verdict is the first one written after the hook started: the previous
-    verdict comes before this stop's reply, and the new one needs a model call after it.
-    Claude Code may write entries to the file later than their timestamps, so the
-    timestamps, not the file order, decide. Any read error, or no verdict in time,
-    counts as a real stop.
+    The /goal evaluator is a synchronous Stop hook: its verdict comes after this stop's
+    reply, then Claude Code writes the stop's stop_hook_summary. Entries older than the
+    hook belong to earlier stops, so the first verdict, sentinel or summary timestamped
+    after `started` decides (see stop_decision). Claude Code may write entries to the file
+    later than their timestamps, so the timestamps, not the file order, separate the
+    stops. Any read error, or no decision in time, counts as a real stop.
     """
     transcript = payload.get("transcript_path")
     if not isinstance(transcript, str) or not transcript:
         return False
-    path = Path(transcript).expanduser()
     try:
-        statuses, offset = read_goal_statuses(path, max(0, path.stat().st_size - TRANSCRIPT_TAIL_BYTES))
-        if not statuses or not goal_active(statuses[-1][0]):
+        path = Path(transcript).expanduser()
+        offset = max(0, path.stat().st_size - TRANSCRIPT_TAIL_BYTES)
+        data, offset, partial = read_lines(path, offset, b"")
+        if b'"goal_status"' not in data:
             return False
-        polls = math.ceil(GOAL_VERDICT_TIMEOUT_SEC / GOAL_VERDICT_POLL_SEC)
-        for poll in range(polls + 1):
-            verdict = next((
-                status for status, written in statuses
-                if not status.get("sentinel") and written is not None and written > started
-            ), None)
-            if verdict is not None:
-                return goal_active(verdict)
-            if poll < polls:
-                time.sleep(GOAL_VERDICT_POLL_SEC)
-                statuses, offset = read_goal_statuses(path, offset)
-    except OSError:
+        events = stop_events(data)
+        decision = stop_decision(events, started)
+        if decision is not None:
+            return decision
+        # No event is newer than `started`, so this is the latest status at or before it.
+        if not goal_active(latest_status(events)):
+            return False
+        for _ in range(math.ceil(GOAL_VERDICT_TIMEOUT_SEC / GOAL_VERDICT_POLL_SEC)):
+            time.sleep(GOAL_VERDICT_POLL_SEC)
+            data, offset, partial = read_lines(path, offset, partial)
+            decision = stop_decision(stop_events(data), started)
+            if decision is not None:
+                return decision
+    except (OSError, ValueError):
+        # ValueError: a path the OS cannot take, such as one with a NUL byte.
         pass
     return False
 

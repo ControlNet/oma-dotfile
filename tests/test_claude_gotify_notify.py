@@ -261,6 +261,7 @@ class NotificationTests(TestCase):
 
 
 ORIGINAL_POST = notify.post_json
+ORIGINAL_READ_FROM = notify.read_from
 
 
 def entry(kind, sidechain=False, **fields):
@@ -300,6 +301,11 @@ def gave_up(when):
     return goal(when, met=False, failed=True, iterations=20, durationMs=1000, tokens=10)
 
 
+def summary(when):
+    """The stop_hook_summary Claude Code writes once a stop's synchronous Stop hooks finish."""
+    return entry("system", timestamp=at(when), subtype="stop_hook_summary")
+
+
 def lines(*entries):
     return b"".join(json.dumps(item).encode("utf-8") + b"\n" for item in entries)
 
@@ -313,7 +319,8 @@ NOT_MET = not_met(2.7)
 # continuation prompt, then the verdict and the stop summary.
 STOP_HOOKS = [entry("attachment", attachment={"type": "hook_success"})]
 CONTINUE = entry("user", message={"role": "user", "content": "synthetic: keep working"})
-STOP_SUMMARY = entry("system", subtype="stop_hook_summary")
+OLD_SUMMARY = summary(-6.9)
+SUMMARY = summary(2.8)
 
 
 class GoalContinuationTests(TestCase):
@@ -385,9 +392,16 @@ class GoalContinuationTests(TestCase):
             with self.subTest(ended=ended["attachment"]):
                 self.post.reset_mock()
                 self.transcript.unlink(missing_ok=True)
-                self.write(SENTINEL, reply("Goal turn.", when=-33), *STOP_HOOKS, ended, STOP_SUMMARY, reply())
+                self.write(SENTINEL, reply("Goal turn.", when=-33), *STOP_HOOKS, ended, summary(-29.9), reply())
                 self.stop(prompt_id=json.dumps(ended))
                 self.post.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_latest_status_is_chosen_by_timestamp(self):
+        # The end of the goal is in the file before an older "not met" verdict.
+        self.write(SENTINEL, reply("Goal turn.", when=-33), met(-5), not_met(-10), summary(-4.9), reply())
+        self.stop()
+        self.post.assert_called_once()
         self.sleep.assert_not_called()
 
     def test_not_met_verdict_after_the_stop_skips_notification(self):
@@ -400,20 +414,59 @@ class GoalContinuationTests(TestCase):
         self.assertEqual(self.sleep.call_count, 2)
 
     def test_later_interim_stop_is_skipped_too(self):
-        self.write(SENTINEL, reply("First.", when=-9), *STOP_HOOKS, CONTINUE, OLD_NOT_MET, STOP_SUMMARY, reply())
-        self.arrive_later(lines(CONTINUE, NOT_MET))
+        self.write(SENTINEL, reply("First.", when=-9), *STOP_HOOKS, CONTINUE, OLD_NOT_MET, OLD_SUMMARY, reply())
+        self.arrive_later(lines(CONTINUE, NOT_MET, SUMMARY))
         self.stop()
         self.assert_skipped()
 
     def test_verdict_already_written_when_hook_reads(self):
-        self.write(SENTINEL, reply(), *STOP_HOOKS, CONTINUE, NOT_MET, STOP_SUMMARY)
+        self.write(SENTINEL, reply(), *STOP_HOOKS, CONTINUE, NOT_MET, SUMMARY)
         self.stop()
         self.assert_skipped()
         self.sleep.assert_not_called()
 
+    def test_first_verdict_after_the_stop_decides_when_a_later_one_is_written_too(self):
+        # This stop is judged "not met"; the next stop ends the goal before the hook reads.
+        for ended in (met(9), gave_up(9)):
+            for arrival in ("first read", "one poll"):
+                with self.subTest(ended=ended["attachment"], arrival=arrival):
+                    self.post.reset_mock()
+                    self.sleep.reset_mock()
+                    self.transcript.unlink(missing_ok=True)
+                    self.write(SENTINEL, reply(), *STOP_HOOKS)
+                    later = (CONTINUE, NOT_MET, SUMMARY, reply("Next.", when=8), *STOP_HOOKS, ended, summary(9.1))
+                    if arrival == "first read":
+                        self.write(*later)
+                    else:
+                        self.arrive_later(lines(*later))
+                    self.stop()
+                    self.post.assert_not_called()
+                    self.assertEqual(self.sleep.call_count, 0 if arrival == "first read" else 1)
+        self.assert_skipped()
+
+    def test_stop_without_a_verdict_ends_at_its_summary(self):
+        # A goal cleared by hand leaves its last "not met" status behind. This stop has no
+        # verdict; then a new goal is set and judged "not met" on a later stop.
+        stale = (SENTINEL, not_met(-20), summary(-19.9), reply(), *STOP_HOOKS)
+        later = (goal(12, met=False, sentinel=True, condition="another goal"), not_met(25))
+        for arrival in ("first read", "one poll"):
+            with self.subTest(arrival=arrival):
+                self.post.reset_mock()
+                self.sleep.reset_mock()
+                self.transcript.unlink(missing_ok=True)
+                self.write(*stale)
+                if arrival == "first read":
+                    self.write(summary(0.5), *later)
+                else:
+                    self.arrive_later(lines(summary(0.5)), lines(*later))
+                self.stop(prompt_id=arrival)
+                self.post.assert_called_once()
+                self.assertEqual(self.sleep.call_count, 0 if arrival == "first read" else 1)
+        self.assertNotIn("goal_continuation", self.log())
+
     def test_previous_verdict_is_not_this_stops_verdict(self):
         # Already in the file when the hook reads.
-        self.write(SENTINEL, reply("First.", when=-9), *STOP_HOOKS, CONTINUE, OLD_NOT_MET, STOP_SUMMARY)
+        self.write(SENTINEL, reply("First.", when=-9), *STOP_HOOKS, CONTINUE, OLD_NOT_MET, OLD_SUMMARY)
         self.stop()
         self.assert_sent_after_timeout()
         # Flushed only after the hook started reading.
@@ -447,23 +500,57 @@ class GoalContinuationTests(TestCase):
             SENTINEL,
             reply("First stop.", when=started_at("15:16:24.220")), *STOP_HOOKS,
             {**CONTINUE, "timestamp": at(started_at("15:16:26.787"))},
-            not_met(started_at("15:16:26.788")), STOP_SUMMARY,
+            not_met(started_at("15:16:26.788")), summary(started_at("15:16:26.789")),
         )
         self.arrive_later(
             lines(reply("Gave up.", when=started_at("15:16:33.980")),
                   {**STOP_HOOKS[0], "timestamp": at(started_at("15:16:34.058"))}),
-            lines(gave_up(started_at("15:16:36.734")), STOP_SUMMARY),
+            lines(gave_up(started_at("15:16:36.734")), summary(started_at("15:16:36.735"))),
         )
         self.stop(last_assistant_message="Gave up.")
         self.post.assert_called_once()
         self.assertNotIn("goal_continuation", self.log())
         self.assertEqual(self.sleep.call_count, 2)
 
-    def test_no_verdict_before_timeout_sends(self):
-        # A sentinel re-arms the goal; it is not a verdict.
-        self.write(SENTINEL, reply(), *STOP_HOOKS, goal(1, met=False, sentinel=True))
+    def test_no_verdict_or_summary_before_timeout_sends(self):
+        self.write(SENTINEL, reply(), *STOP_HOOKS)
         self.stop()
         self.assert_sent_after_timeout()
+
+    def test_goal_set_after_the_stop_sends(self):
+        # A sentinel is not a verdict: a goal set after this stop, with none for it.
+        self.write(SENTINEL, reply(), *STOP_HOOKS, goal(1, met=False, sentinel=True))
+        self.stop()
+        self.post.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_unfinished_line_is_read_from_the_file_once(self):
+        self.write(SENTINEL, reply(), *STOP_HOOKS)
+        verdict = lines({**NOT_MET, "padding": "x" * 8192})
+        # Written in part, then nothing for two polls, then the rest of the line.
+        self.arrive_later(verdict[:8000], b"", b"", verdict[8000:])
+        reads = []
+
+        def read_from(path, offset):
+            data = ORIGINAL_READ_FROM(path, offset)
+            reads.append(data)
+            return data
+        with patch.object(notify, "read_from", side_effect=read_from), \
+                patch.object(notify, "GOAL_VERDICT_TIMEOUT_SEC", 6):
+            self.stop()
+        self.assert_skipped()
+        self.assertEqual(self.sleep.call_count, 4)
+        self.assertEqual(sum(map(len, reads)), self.transcript.stat().st_size)
+
+    def test_too_deeply_nested_row_is_skipped(self):
+        # json.loads raises RecursionError on this row; scanning goes on to the verdict.
+        nested = b'{"attachment": ' + b"[" * 100000 + b'"goal_status"' + b"]" * 100000 + b"}\n"
+        self.write(SENTINEL, reply(), *STOP_HOOKS)
+        with self.transcript.open("ab") as handle:
+            handle.write(nested)
+        self.write(CONTINUE, NOT_MET, SUMMARY)
+        self.stop()
+        self.assert_skipped()
 
     def test_status_without_a_usable_timestamp_is_not_a_verdict(self):
         for stamp in (None, "", "yesterday", 1797606996, "2026-12-18T15:16:36.734"):
@@ -503,7 +590,7 @@ class GoalContinuationTests(TestCase):
         self.sleep.assert_not_called()
 
     def test_missing_or_unreadable_transcript_sends(self):
-        for transcript in ("", str(Path(self.tmp) / "missing.jsonl"), self.tmp):
+        for transcript in ("", str(Path(self.tmp) / "missing.jsonl"), self.tmp, self.tmp + "/nul\0byte.jsonl"):
             with self.subTest(transcript=transcript):
                 self.post.reset_mock()
                 self.stop(transcript_path=transcript, prompt_id=transcript)
